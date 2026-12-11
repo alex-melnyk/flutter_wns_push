@@ -1,0 +1,70 @@
+// Runs the plugin against the real Windows App SDK on a Windows machine:
+//
+//   flutter test integration_test -d windows
+//
+// Needs the Windows App Runtime 1.8 and internet access (the WNS channel is
+// requested from Microsoft). It uses a dummy GUID, so no Entra app
+// registration or secret is involved.
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_wns_push/flutter_wns_push.dart';
+import 'package:integration_test/integration_test.dart';
+
+// Not a real app registration. The channel URI is issued by WNS regardless.
+const _dummyRemoteId = '00000000-0000-4000-8000-000000000001';
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('isSupported is true', (tester) async {
+    expect(await FlutterWnsPush.isSupported(), isTrue);
+  });
+
+  testWidgets('getStatus reports a bootstrapped runtime', (tester) async {
+    final status = await FlutterWnsPush.getStatus();
+    expect(status.bootstrapped, isTrue, reason: status.lastError);
+    expect(status.bootstrapResult, '0x00000000');
+    expect(status.pushSupported, isTrue);
+  });
+
+  testWidgets('createChannel returns a WNS URI that has not expired', (
+    tester,
+  ) async {
+    final channel = await FlutterWnsPush.createChannel(_dummyRemoteId);
+    final uri = Uri.parse(channel.uri);
+    expect(uri.scheme, 'https');
+    expect(uri.host, endsWith('notify.windows.com'));
+    expect(channel.expiresAt.isAfter(DateTime.now().toUtc()), isTrue);
+  });
+
+  testWidgets('createChannel rejects a remote ID that is not a GUID', (
+    tester,
+  ) async {
+    await expectLater(
+      FlutterWnsPush.createChannel('not-a-guid'),
+      throwsA(
+        isA<Object>().having(
+          (e) => e.toString(),
+          'message',
+          contains('bad_args'),
+        ),
+      ),
+    );
+  });
+
+  testWidgets('showToast succeeds', (tester) async {
+    await FlutterWnsPush.showToast(
+      title: 'Integration test',
+      body: 'Local toast from the plugin test',
+      arguments: 'test=1',
+    );
+  });
+
+  testWidgets('unregister succeeds', (tester) async {
+    await FlutterWnsPush.unregister();
+  });
+
+  testWidgets('getInitialActivation is launch', (tester) async {
+    final activation = await FlutterWnsPush.getInitialActivation();
+    expect(activation.kind, WnsActivationKind.launch);
+  });
+}
