@@ -49,6 +49,13 @@ jobs:
           & $exe.FullName
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # Packs the example as MSIX (packaged mode). makeappx validates the
+      # manifest: framework dependency and the push and toast activators.
+      - name: Pack example as MSIX
+        shell: pwsh
+        working-directory: example
+        run: ./packaging/build-msix.ps1 -Configuration Debug
+
       # The integration test (example/integration_test) is not run here: it
       # needs the Windows App Runtime 1.8 and a real WNS connection, and the
       # hosted runner has no guarantee of either. Run it locally with
