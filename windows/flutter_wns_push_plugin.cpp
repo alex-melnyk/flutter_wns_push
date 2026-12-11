@@ -1,5 +1,7 @@
 #include "flutter_wns_push_plugin.h"
 
+#include "plugin_utils.h"
+
 #include <windows.h>
 
 #include <MddBootstrap.h>
@@ -14,9 +16,7 @@
 #include <flutter/standard_method_codec.h>
 
 #include <chrono>
-#include <cstdio>
 #include <memory>
-#include <sstream>
 #include <string>
 #include <utility>
 
@@ -37,49 +37,8 @@ constexpr char kMethodChannel[] = "flutter_wns_push";
 constexpr char kRawEventChannel[] = "flutter_wns_push/raw";
 constexpr char kToastEventChannel[] = "flutter_wns_push/toast";
 
-std::string HResultToString(HRESULT hr) {
-  char buffer[16];
-  std::snprintf(buffer, sizeof(buffer), "0x%08X", static_cast<unsigned>(hr));
-  return buffer;
-}
-
 std::string ErrorText(const winrt::hresult_error& error) {
   return HResultToString(error.code()) + " " + winrt::to_string(error.message());
-}
-
-const std::string* GetString(const EncodableMap& map, const char* key) {
-  auto it = map.find(EncodableValue(key));
-  if (it == map.end()) {
-    return nullptr;
-  }
-  return std::get_if<std::string>(&it->second);
-}
-
-// Accepts "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" with or without braces.
-bool ParseGuid(const std::string& text, GUID* guid) {
-  std::wstring wide = winrt::to_hstring(text).c_str();
-  while (!wide.empty() && iswspace(wide.back())) wide.pop_back();
-  while (!wide.empty() && iswspace(wide.front())) wide.erase(wide.begin());
-  if (!wide.empty() && wide.front() != L'{') {
-    wide = L"{" + wide + L"}";
-  }
-  return SUCCEEDED(::CLSIDFromString(wide.c_str(), guid));
-}
-
-std::string XmlEscape(const std::string& text) {
-  std::string out;
-  out.reserve(text.size());
-  for (char c : text) {
-    switch (c) {
-      case '&': out += "&amp;"; break;
-      case '<': out += "&lt;"; break;
-      case '>': out += "&gt;"; break;
-      case '"': out += "&quot;"; break;
-      case '\'': out += "&apos;"; break;
-      default: out += c;
-    }
-  }
-  return out;
 }
 
 int64_t ToUnixMillis(const wf::DateTime& time) {
@@ -514,21 +473,7 @@ void FlutterWnsPushPlugin::ShowToast(
                                      impl_->last_error);
     return;
   }
-  std::string xml;
-  if (const std::string* raw_xml = GetString(args, "xml")) {
-    xml = *raw_xml;
-  } else {
-    const std::string* title = GetString(args, "title");
-    const std::string* body = GetString(args, "body");
-    const std::string* arguments = GetString(args, "arguments");
-    std::ostringstream out;
-    out << "<toast launch=\"" << XmlEscape(arguments ? *arguments : "")
-        << "\"><visual><binding template=\"ToastGeneric\">"
-        << "<text>" << XmlEscape(title ? *title : "") << "</text>"
-        << "<text>" << XmlEscape(body ? *body : "") << "</text>"
-        << "</binding></visual></toast>";
-    xml = out.str();
-  }
+  const std::string xml = BuildToastXml(args);
   try {
     appnot::AppNotification notification(winrt::to_hstring(xml));
     appnot::AppNotificationManager::Default().Show(notification);
