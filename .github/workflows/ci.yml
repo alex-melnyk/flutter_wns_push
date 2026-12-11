@@ -26,26 +26,11 @@ jobs:
           cd example
           flutter pub get
 
-      - name: DEBUG diff after pub get
-        if: always()
-        shell: bash
-        run: git status --short; git diff --stat; git diff | cat -A | head -60
-
       - name: Analyze
         run: flutter analyze --no-fatal-infos
 
-      - name: DEBUG diff after analyze
-        if: always()
-        shell: bash
-        run: git status --short; git diff --stat; git diff | cat -A | head -60
-
       - name: Dart tests
         run: flutter test
-
-      - name: DEBUG diff after test
-        if: always()
-        shell: bash
-        run: git status --short; git diff --stat; git diff | cat -A | head -60
 
       - name: Publish dry run
         run: dart pub publish --dry-run
