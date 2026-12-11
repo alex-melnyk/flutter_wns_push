@@ -6,7 +6,12 @@
 
 #include <flutter/encodable_value.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 // Pure helpers of the plugin. They do not touch the Windows App SDK, so they
 // can be unit tested without WNS.
@@ -29,6 +34,31 @@ std::string XmlEscape(const std::string& text);
 // Toast XML for showToast: the "xml" argument as is, or a generic toast built
 // from "title", "body" and "arguments" (all XML-escaped).
 std::string BuildToastXml(const flutter::EncodableMap& args);
+
+// UTF-16 to UTF-8, as sent to Dart. Unpaired surrogates become U+FFFD; empty
+// input gives an empty string.
+std::string WideToUtf8(std::wstring_view text);
+
+// Push payload bytes as sent to Dart (a Uint8List): the bytes unchanged, with
+// no encoding assumed. Dart decodes them as UTF-8.
+flutter::EncodableValue PayloadToValue(const uint8_t* data, size_t size);
+
+// A toast click as sent to Dart: {"arguments": String, "userInput":
+// {String: String}}. With `kind` set, also {"kind": kind}.
+using UserInput = std::vector<std::pair<std::wstring, std::wstring>>;
+flutter::EncodableMap MakeToastActivation(std::wstring_view arguments,
+                                          const UserInput& user_input,
+                                          const char* kind = nullptr);
+
+// What started the process: {"kind": "launch" | "push" | "toast" | "unknown"}.
+enum class ActivationKind { kLaunch, kPush, kToast };
+const char* ActivationKindName(ActivationKind kind);
+
+// {"kind": "launch"}, or any other kind name, without a payload.
+flutter::EncodableMap MakeActivation(const char* kind);
+
+// {"kind": "push", "payload": bytes}.
+flutter::EncodableMap MakePushActivation(const uint8_t* data, size_t size);
 
 }  // namespace flutter_wns_push
 

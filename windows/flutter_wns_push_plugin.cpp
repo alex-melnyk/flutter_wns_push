@@ -48,21 +48,18 @@ int64_t ToUnixMillis(const wf::DateTime& time) {
 }
 
 EncodableValue PayloadToValue(const winrt::com_array<uint8_t>& payload) {
-  return EncodableValue(std::vector<uint8_t>(payload.begin(), payload.end()));
+  return flutter_wns_push::PayloadToValue(payload.data(), payload.size());
 }
 
 EncodableMap ToastActivationToMap(
-    const appnot::AppNotificationActivatedEventArgs& args) {
-  EncodableMap user_input;
+    const appnot::AppNotificationActivatedEventArgs& args,
+    const char* kind = nullptr) {
+  UserInput user_input;
   for (const auto& pair : args.UserInput()) {
-    user_input[EncodableValue(winrt::to_string(pair.Key()))] =
-        EncodableValue(winrt::to_string(pair.Value()));
+    user_input.emplace_back(std::wstring(pair.Key()),
+                            std::wstring(pair.Value()));
   }
-  return EncodableMap{
-      {EncodableValue("arguments"),
-       EncodableValue(winrt::to_string(args.Argument()))},
-      {EncodableValue("userInput"), EncodableValue(std::move(user_input))},
-  };
+  return MakeToastActivation(args.Argument(), user_input, kind);
 }
 
 const char* ChannelStatusName(push::PushNotificationChannelStatus status) {
@@ -283,30 +280,26 @@ void FlutterWnsPushPlugin::Initialize() {
     switch (activated.Kind()) {
       case lifecycle::ExtendedActivationKind::Push: {
         auto args = activated.Data().as<push::PushNotificationReceivedEventArgs>();
-        s.initial_activation = EncodableMap{
-            {EncodableValue("kind"), EncodableValue("push")},
-            {EncodableValue("payload"), PayloadToValue(args.Payload())},
-        };
+        auto payload = args.Payload();
+        s.initial_activation =
+            MakePushActivation(payload.data(), payload.size());
         break;
       }
       case lifecycle::ExtendedActivationKind::AppNotification: {
         auto args =
             activated.Data().as<appnot::AppNotificationActivatedEventArgs>();
-        s.initial_activation = ToastActivationToMap(args);
-        s.initial_activation[EncodableValue("kind")] = EncodableValue("toast");
+        s.initial_activation = ToastActivationToMap(
+            args, ActivationKindName(ActivationKind::kToast));
         break;
       }
       default:
-        s.initial_activation = EncodableMap{
-            {EncodableValue("kind"), EncodableValue("launch")},
-        };
+        s.initial_activation =
+            MakeActivation(ActivationKindName(ActivationKind::kLaunch));
         break;
     }
   } catch (const winrt::hresult_error& e) {
     s.RecordError("AppInstance.GetActivatedEventArgs", ErrorText(e));
-    s.initial_activation = EncodableMap{
-        {EncodableValue("kind"), EncodableValue("unknown")},
-    };
+    s.initial_activation = MakeActivation("unknown");
   }
 }
 

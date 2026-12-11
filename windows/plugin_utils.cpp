@@ -72,4 +72,72 @@ std::string BuildToastXml(const flutter::EncodableMap& args) {
   return out.str();
 }
 
+
+std::string WideToUtf8(std::wstring_view text) {
+  if (text.empty()) {
+    return {};
+  }
+  const int size = ::WideCharToMultiByte(CP_UTF8, 0, text.data(),
+                                         static_cast<int>(text.size()), nullptr,
+                                         0, nullptr, nullptr);
+  if (size <= 0) {
+    return {};
+  }
+  std::string out(static_cast<size_t>(size), '\0');
+  ::WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                        out.data(), size, nullptr, nullptr);
+  return out;
+}
+
+flutter::EncodableValue PayloadToValue(const uint8_t* data, size_t size) {
+  if (data == nullptr || size == 0) {
+    return flutter::EncodableValue(std::vector<uint8_t>());
+  }
+  return flutter::EncodableValue(std::vector<uint8_t>(data, data + size));
+}
+
+flutter::EncodableMap MakeToastActivation(std::wstring_view arguments,
+                                          const UserInput& user_input,
+                                          const char* kind) {
+  flutter::EncodableMap input;
+  for (const auto& pair : user_input) {
+    input[flutter::EncodableValue(WideToUtf8(pair.first))] =
+        flutter::EncodableValue(WideToUtf8(pair.second));
+  }
+  flutter::EncodableMap map{
+      {flutter::EncodableValue("arguments"),
+       flutter::EncodableValue(WideToUtf8(arguments))},
+      {flutter::EncodableValue("userInput"),
+       flutter::EncodableValue(std::move(input))},
+  };
+  if (kind != nullptr) {
+    map[flutter::EncodableValue("kind")] = flutter::EncodableValue(kind);
+  }
+  return map;
+}
+
+const char* ActivationKindName(ActivationKind kind) {
+  switch (kind) {
+    case ActivationKind::kLaunch:
+      return "launch";
+    case ActivationKind::kPush:
+      return "push";
+    case ActivationKind::kToast:
+      return "toast";
+  }
+  return "unknown";
+}
+
+flutter::EncodableMap MakeActivation(const char* kind) {
+  return flutter::EncodableMap{
+      {flutter::EncodableValue("kind"), flutter::EncodableValue(kind)},
+  };
+}
+
+flutter::EncodableMap MakePushActivation(const uint8_t* data, size_t size) {
+  flutter::EncodableMap map = MakeActivation("push");
+  map[flutter::EncodableValue("payload")] = PayloadToValue(data, size);
+  return map;
+}
+
 }  // namespace flutter_wns_push
