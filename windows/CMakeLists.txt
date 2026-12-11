@@ -157,6 +157,9 @@ target_compile_definitions(${PLUGIN_NAME} PRIVATE
   WIN32_LEAN_AND_MEAN
   NOMINMAX)
 target_compile_options(${PLUGIN_NAME} PRIVATE /bigobj /permissive- /Zc:__cplusplus)
+# C++/WinRT pulls in <experimental/coroutine> in C++17 mode, which newer MSVC
+# STL versions reject unless this is defined.
+target_compile_definitions(${PLUGIN_NAME} PRIVATE _SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS)
 target_include_directories(${PLUGIN_NAME} PRIVATE
   "${WNS_GENERATED_DIR}"
   "${WNS_FOUNDATION_DIR}/include")
