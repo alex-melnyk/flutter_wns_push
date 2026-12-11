@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # flutter-action's setup script needs unzip, which the Windows image lacks.
+      - name: Install unzip
+        run: choco install unzip -y --no-progress
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: |
+          flutter pub get
+          cd example
+          flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Dart tests
+        run: flutter test
+
+      - name: Publish dry run
+        run: dart pub publish --dry-run
+
+      # Builds the example, which also builds the native gtest runner
+      # (flutter_wns_push_test.exe) from windows/test.
+      - name: Build example
+        working-directory: example
+        run: flutter build windows --debug
+
+      - name: Native tests
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem example/build/windows/x64/plugins/flutter_wns_push -Recurse -Filter flutter_wns_push_test.exe | Select-Object -First 1
+          if (-not $exe) { throw 'flutter_wns_push_test.exe not found' }
+          & $exe.FullName
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # Packs the example as MSIX (packaged mode). makeappx validates the
+      # manifest: framework dependency and the push and toast activators.
+      - name: Pack example as MSIX
+        shell: pwsh
+        working-directory: example
+        run: ./packaging/build-msix.ps1 -Configuration Debug
+
+      # The integration test (example/integration_test) is not run here: it
+      # needs the Windows App Runtime 1.8 and a real WNS connection, and the
+      # hosted runner has no guarantee of either. Run it locally with
+      # `flutter test integration_test -d windows` in example/.

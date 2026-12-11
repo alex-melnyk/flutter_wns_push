@@ -1,0 +1,76 @@
+#ifndef FLUTTER_PLUGIN_FLUTTER_WNS_PUSH_PLUGIN_UTILS_H_
+#define FLUTTER_PLUGIN_FLUTTER_WNS_PUSH_PLUGIN_UTILS_H_
+
+#include <windows.h>
+#include <objbase.h>
+
+#include <flutter/encodable_value.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+// Pure helpers of the plugin. They do not touch the Windows App SDK, so they
+// can be unit tested without WNS.
+namespace flutter_wns_push {
+
+// Formats an HRESULT as "0x%08X".
+std::string HResultToString(HRESULT hr);
+
+// Returns the string stored under `key`, or nullptr when the key is missing or
+// the value is not a string.
+const std::string* GetString(const flutter::EncodableMap& map, const char* key);
+
+// Accepts "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" with or without braces and
+// with surrounding white space. Returns false for anything else.
+bool ParseGuid(const std::string& text, GUID* guid);
+
+// Escapes the five XML special characters.
+std::string XmlEscape(const std::string& text);
+
+// Toast XML for showToast: the "xml" argument as is, or a generic toast built
+// from "title", "body" and "arguments" (all XML-escaped).
+std::string BuildToastXml(const flutter::EncodableMap& args);
+
+// UTF-16 to UTF-8, as sent to Dart. Unpaired surrogates become U+FFFD; empty
+// input gives an empty string.
+std::string WideToUtf8(std::wstring_view text);
+
+// Push payload bytes as sent to Dart (a Uint8List): the bytes unchanged, with
+// no encoding assumed. Dart decodes them as UTF-8.
+flutter::EncodableValue PayloadToValue(const uint8_t* data, size_t size);
+
+// A toast click as sent to Dart: {"arguments": String, "userInput":
+// {String: String}}. With `kind` set, also {"kind": kind}.
+using UserInput = std::vector<std::pair<std::wstring, std::wstring>>;
+flutter::EncodableMap MakeToastActivation(std::wstring_view arguments,
+                                          const UserInput& user_input,
+                                          const char* kind = nullptr);
+
+// What started the process: {"kind": "launch" | "push" | "toast" | "unknown"}.
+enum class ActivationKind { kLaunch, kPush, kToast };
+const char* ActivationKindName(ActivationKind kind);
+
+// {"kind": "launch"}, or any other kind name, without a payload.
+flutter::EncodableMap MakeActivation(const char* kind);
+
+// {"kind": "push", "payload": bytes}.
+flutter::EncodableMap MakePushActivation(const uint8_t* data, size_t size);
+
+// Whether GetCurrentPackageFullName's result means the process has package
+// identity. It answers ERROR_INSUFFICIENT_BUFFER (when asked with no buffer) or
+// ERROR_SUCCESS for a packaged or sparse-packaged process and
+// APPMODEL_ERROR_NO_PACKAGE (15700) for an unpackaged one. Any other result is
+// treated as unpackaged.
+bool IsPackagedResult(long result);
+
+// "packaged" (the manifest declares the Windows App Runtime dependency, no
+// bootstrapper) or "bootstrapper" (unpackaged, MddBootstrapInitialize2).
+const char* RuntimeModeName(bool packaged);
+
+}  // namespace flutter_wns_push
+
+#endif  // FLUTTER_PLUGIN_FLUTTER_WNS_PUSH_PLUGIN_UTILS_H_

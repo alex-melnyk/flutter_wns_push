@@ -1,7 +1,10 @@
 #include "flutter_wns_push_plugin.h"
 
+#include "plugin_utils.h"
+
 #include <windows.h>
 
+#include <appmodel.h>
 #include <MddBootstrap.h>
 
 #include <winrt/Windows.Foundation.h>
@@ -14,9 +17,7 @@
 #include <flutter/standard_method_codec.h>
 
 #include <chrono>
-#include <cstdio>
 #include <memory>
-#include <sstream>
 #include <string>
 #include <utility>
 
@@ -37,49 +38,8 @@ constexpr char kMethodChannel[] = "flutter_wns_push";
 constexpr char kRawEventChannel[] = "flutter_wns_push/raw";
 constexpr char kToastEventChannel[] = "flutter_wns_push/toast";
 
-std::string HResultToString(HRESULT hr) {
-  char buffer[16];
-  std::snprintf(buffer, sizeof(buffer), "0x%08X", static_cast<unsigned>(hr));
-  return buffer;
-}
-
 std::string ErrorText(const winrt::hresult_error& error) {
   return HResultToString(error.code()) + " " + winrt::to_string(error.message());
-}
-
-const std::string* GetString(const EncodableMap& map, const char* key) {
-  auto it = map.find(EncodableValue(key));
-  if (it == map.end()) {
-    return nullptr;
-  }
-  return std::get_if<std::string>(&it->second);
-}
-
-// Accepts "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" with or without braces.
-bool ParseGuid(const std::string& text, GUID* guid) {
-  std::wstring wide = winrt::to_hstring(text).c_str();
-  while (!wide.empty() && iswspace(wide.back())) wide.pop_back();
-  while (!wide.empty() && iswspace(wide.front())) wide.erase(wide.begin());
-  if (!wide.empty() && wide.front() != L'{') {
-    wide = L"{" + wide + L"}";
-  }
-  return SUCCEEDED(::CLSIDFromString(wide.c_str(), guid));
-}
-
-std::string XmlEscape(const std::string& text) {
-  std::string out;
-  out.reserve(text.size());
-  for (char c : text) {
-    switch (c) {
-      case '&': out += "&amp;"; break;
-      case '<': out += "&lt;"; break;
-      case '>': out += "&gt;"; break;
-      case '"': out += "&quot;"; break;
-      case '\'': out += "&apos;"; break;
-      default: out += c;
-    }
-  }
-  return out;
 }
 
 int64_t ToUnixMillis(const wf::DateTime& time) {
@@ -89,21 +49,18 @@ int64_t ToUnixMillis(const wf::DateTime& time) {
 }
 
 EncodableValue PayloadToValue(const winrt::com_array<uint8_t>& payload) {
-  return EncodableValue(std::vector<uint8_t>(payload.begin(), payload.end()));
+  return flutter_wns_push::PayloadToValue(payload.data(), payload.size());
 }
 
 EncodableMap ToastActivationToMap(
-    const appnot::AppNotificationActivatedEventArgs& args) {
-  EncodableMap user_input;
+    const appnot::AppNotificationActivatedEventArgs& args,
+    const char* kind = nullptr) {
+  UserInput user_input;
   for (const auto& pair : args.UserInput()) {
-    user_input[EncodableValue(winrt::to_string(pair.Key()))] =
-        EncodableValue(winrt::to_string(pair.Value()));
+    user_input.emplace_back(std::wstring(pair.Key()),
+                            std::wstring(pair.Value()));
   }
-  return EncodableMap{
-      {EncodableValue("arguments"),
-       EncodableValue(winrt::to_string(args.Argument()))},
-      {EncodableValue("userInput"), EncodableValue(std::move(user_input))},
-  };
+  return MakeToastActivation(args.Argument(), user_input, kind);
 }
 
 const char* ChannelStatusName(push::PushNotificationChannelStatus status) {
@@ -155,6 +112,9 @@ struct FlutterWnsPushPlugin::Impl {
   HRESULT bootstrap_hr = E_PENDING;
   bool bootstrapped = false;
   bool runtime_dll_loaded = false;
+  // Process has package identity (MSIX or sparse package).
+  bool packaged = false;
+  std::string package_family_name;
   bool push_supported = false;
   bool push_registered = false;
   bool toast_registered = false;
@@ -246,30 +206,55 @@ FlutterWnsPushPlugin::~FlutterWnsPushPlugin() {
 void FlutterWnsPushPlugin::Initialize() {
   Impl& s = *impl_;
 
-  // 1. Bootstrap the Windows App Runtime for this unpackaged process. Any
-  //    installed runtime of the same major.minor release is accepted
-  //    (minVersion 0). If the process already has package identity (packaged
-  //    or sparse-packaged app), this is a no-op.
-  PACKAGE_VERSION min_version{};
-  s.bootstrap_hr = ::MddBootstrapInitialize2(
-      WNS_WINAPPSDK_MAJOR_MINOR, L"", min_version,
-      MddBootstrapInitializeOptions_OnPackageIdentity_NOOP);
-  if (FAILED(s.bootstrap_hr)) {
-    s.RecordError("MddBootstrapInitialize2", HResultToString(s.bootstrap_hr));
-    return;
+  // 0. Does the process have package identity (MSIX, or a sparse package with
+  //    external location)? GetCurrentPackageFullName answers
+  //    APPMODEL_ERROR_NO_PACKAGE for an unpackaged process.
+  UINT32 name_length = 0;
+  s.packaged = IsPackagedResult(::GetCurrentPackageFullName(&name_length, nullptr));
+  if (s.packaged) {
+    UINT32 family_length = 0;
+    ::GetCurrentPackageFamilyName(&family_length, nullptr);
+    if (family_length > 1) {
+      std::wstring family(family_length, L'\0');
+      if (::GetCurrentPackageFamilyName(&family_length, family.data()) ==
+          ERROR_SUCCESS) {
+        family.resize(family_length > 0 ? family_length - 1 : 0);
+        s.package_family_name = WideToUtf8(family);
+      }
+    }
   }
-  s.bootstrapped = true;
 
-  // 2. Load the runtime DLL from the framework package. This is what the
-  //    SDK's UndockedRegFreeWinRT auto-initializer does: it enables
-  //    activation of the Microsoft.Windows.* runtime classes in an
-  //    unpackaged process.
-  s.runtime_dll_loaded =
-      ::LoadLibraryExW(L"Microsoft.WindowsAppRuntime.dll", nullptr, 0) !=
-      nullptr;
-  if (!s.runtime_dll_loaded) {
-    s.RecordError("LoadLibrary(Microsoft.WindowsAppRuntime.dll)",
-                  HResultToString(HRESULT_FROM_WIN32(::GetLastError())));
+  if (s.packaged) {
+    // Packaged: the app's manifest declares the Windows App Runtime framework
+    // dependency, so the runtime is already in the package graph. Do not call
+    // the bootstrapper.
+    s.bootstrap_hr = S_OK;
+    s.bootstrapped = true;
+  } else {
+    // 1. Unpackaged: bootstrap the Windows App Runtime for this process. Any
+    //    installed runtime of the same major.minor release is accepted
+    //    (minVersion 0).
+    PACKAGE_VERSION min_version{};
+    s.bootstrap_hr = ::MddBootstrapInitialize2(
+        WNS_WINAPPSDK_MAJOR_MINOR, L"", min_version,
+        MddBootstrapInitializeOptions_OnPackageIdentity_NOOP);
+    if (FAILED(s.bootstrap_hr)) {
+      s.RecordError("MddBootstrapInitialize2", HResultToString(s.bootstrap_hr));
+      return;
+    }
+    s.bootstrapped = true;
+
+    // 2. Load the runtime DLL from the framework package. This is what the
+    //    SDK's UndockedRegFreeWinRT auto-initializer does: it enables
+    //    activation of the Microsoft.Windows.* runtime classes in an
+    //    unpackaged process.
+    s.runtime_dll_loaded =
+        ::LoadLibraryExW(L"Microsoft.WindowsAppRuntime.dll", nullptr, 0) !=
+        nullptr;
+    if (!s.runtime_dll_loaded) {
+      s.RecordError("LoadLibrary(Microsoft.WindowsAppRuntime.dll)",
+                    HResultToString(HRESULT_FROM_WIN32(::GetLastError())));
+    }
   }
 
   std::weak_ptr<MainThreadDispatcher> weak_dispatcher = dispatcher_;
@@ -315,39 +300,34 @@ void FlutterWnsPushPlugin::Initialize() {
     s.RecordError("PushNotificationManager.Register", ErrorText(e));
   }
 
-  // 5. Record what started the process. Phase 2 (package identity + COM
-  //    activator) makes the "push" and "toast" kinds reachable for a closed
-  //    app; today a toast click on a closed unpackaged app already arrives
-  //    here as "toast".
+  // 5. Record what started the process. For a packaged app a push or a toast
+  //    click can start a closed app (COM activators in the manifest); for an
+  //    unpackaged app only a toast click on a closed app arrives here ("toast").
   try {
     auto activated = lifecycle::AppInstance::GetCurrent().GetActivatedEventArgs();
     switch (activated.Kind()) {
       case lifecycle::ExtendedActivationKind::Push: {
         auto args = activated.Data().as<push::PushNotificationReceivedEventArgs>();
-        s.initial_activation = EncodableMap{
-            {EncodableValue("kind"), EncodableValue("push")},
-            {EncodableValue("payload"), PayloadToValue(args.Payload())},
-        };
+        auto payload = args.Payload();
+        s.initial_activation =
+            MakePushActivation(payload.data(), payload.size());
         break;
       }
       case lifecycle::ExtendedActivationKind::AppNotification: {
         auto args =
             activated.Data().as<appnot::AppNotificationActivatedEventArgs>();
-        s.initial_activation = ToastActivationToMap(args);
-        s.initial_activation[EncodableValue("kind")] = EncodableValue("toast");
+        s.initial_activation = ToastActivationToMap(
+            args, ActivationKindName(ActivationKind::kToast));
         break;
       }
       default:
-        s.initial_activation = EncodableMap{
-            {EncodableValue("kind"), EncodableValue("launch")},
-        };
+        s.initial_activation =
+            MakeActivation(ActivationKindName(ActivationKind::kLaunch));
         break;
     }
   } catch (const winrt::hresult_error& e) {
     s.RecordError("AppInstance.GetActivatedEventArgs", ErrorText(e));
-    s.initial_activation = EncodableMap{
-        {EncodableValue("kind"), EncodableValue("unknown")},
-    };
+    s.initial_activation = MakeActivation("unknown");
   }
 }
 
@@ -359,6 +339,11 @@ EncodableMap FlutterWnsPushPlugin::Status() const {
       {EncodableValue("bootstrapResult"),
        EncodableValue(HResultToString(s.bootstrap_hr))},
       {EncodableValue("bootstrapped"), EncodableValue(s.bootstrapped)},
+      {EncodableValue("packaged"), EncodableValue(s.packaged)},
+      {EncodableValue("packageFamilyName"),
+       EncodableValue(s.package_family_name)},
+      {EncodableValue("runtimeMode"),
+       EncodableValue(RuntimeModeName(s.packaged))},
       {EncodableValue("runtimeLoaded"), EncodableValue(s.runtime_dll_loaded)},
       {EncodableValue("pushSupported"), EncodableValue(s.push_supported)},
       {EncodableValue("pushRegistered"), EncodableValue(s.push_registered)},
@@ -514,21 +499,7 @@ void FlutterWnsPushPlugin::ShowToast(
                                      impl_->last_error);
     return;
   }
-  std::string xml;
-  if (const std::string* raw_xml = GetString(args, "xml")) {
-    xml = *raw_xml;
-  } else {
-    const std::string* title = GetString(args, "title");
-    const std::string* body = GetString(args, "body");
-    const std::string* arguments = GetString(args, "arguments");
-    std::ostringstream out;
-    out << "<toast launch=\"" << XmlEscape(arguments ? *arguments : "")
-        << "\"><visual><binding template=\"ToastGeneric\">"
-        << "<text>" << XmlEscape(title ? *title : "") << "</text>"
-        << "<text>" << XmlEscape(body ? *body : "") << "</text>"
-        << "</binding></visual></toast>";
-    xml = out.str();
-  }
+  const std::string xml = BuildToastXml(args);
   try {
     appnot::AppNotification notification(winrt::to_hstring(xml));
     appnot::AppNotificationManager::Default().Show(notification);

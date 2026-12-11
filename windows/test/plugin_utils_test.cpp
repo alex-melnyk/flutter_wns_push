@@ -1,0 +1,357 @@
+#include <gtest/gtest.h>
+
+#include <string>
+#include <vector>
+
+#include "plugin_utils.h"
+
+namespace flutter_wns_push {
+namespace test {
+
+namespace {
+
+using flutter::EncodableMap;
+using flutter::EncodableValue;
+
+bool IsGuid(const GUID& g, unsigned long d1, unsigned short d2,
+            unsigned short d3, unsigned char d4_0, unsigned char d4_7) {
+  return g.Data1 == d1 && g.Data2 == d2 && g.Data3 == d3 &&
+         g.Data4[0] == d4_0 && g.Data4[7] == d4_7;
+}
+
+}  // namespace
+
+// --- ParseGuid -------------------------------------------------------------
+
+TEST(ParseGuid, AcceptsPlainGuid) {
+  GUID guid{};
+  ASSERT_TRUE(ParseGuid("12345678-9abc-def0-1234-56789abcdef0", &guid));
+  EXPECT_TRUE(IsGuid(guid, 0x12345678, 0x9abc, 0xdef0, 0x12, 0xf0));
+}
+
+TEST(ParseGuid, AcceptsBracedGuid) {
+  GUID guid{};
+  ASSERT_TRUE(ParseGuid("{12345678-9abc-def0-1234-56789abcdef0}", &guid));
+  EXPECT_TRUE(IsGuid(guid, 0x12345678, 0x9abc, 0xdef0, 0x12, 0xf0));
+}
+
+TEST(ParseGuid, AcceptsUpperCase) {
+  GUID guid{};
+  ASSERT_TRUE(ParseGuid("ABCDEF01-2345-6789-ABCD-EF0123456789", &guid));
+  EXPECT_EQ(guid.Data1, 0xABCDEF01u);
+}
+
+TEST(ParseGuid, TrimsSurroundingWhitespace) {
+  GUID guid{};
+  EXPECT_TRUE(ParseGuid("  \t12345678-9abc-def0-1234-56789abcdef0\r\n", &guid));
+}
+
+TEST(ParseGuid, AcceptsAllZeroGuid) {
+  GUID guid{1, 2, 3, {1, 1, 1, 1, 1, 1, 1, 1}};
+  ASSERT_TRUE(ParseGuid("00000000-0000-0000-0000-000000000000", &guid));
+  const GUID zero{};
+  EXPECT_TRUE(IsEqualGUID(guid, zero));
+}
+
+TEST(ParseGuid, RejectsEmptyString) {
+  GUID guid{};
+  EXPECT_FALSE(ParseGuid("", &guid));
+}
+
+TEST(ParseGuid, RejectsWhitespaceOnly) {
+  GUID guid{};
+  EXPECT_FALSE(ParseGuid("   ", &guid));
+}
+
+TEST(ParseGuid, RejectsGarbage) {
+  GUID guid{};
+  EXPECT_FALSE(ParseGuid("not-a-guid", &guid));
+  EXPECT_FALSE(ParseGuid("hello world", &guid));
+}
+
+TEST(ParseGuid, RejectsWrongLength) {
+  GUID guid{};
+  EXPECT_FALSE(ParseGuid("12345678-9abc-def0-1234-56789abcdef", &guid));
+  EXPECT_FALSE(ParseGuid("12345678-9abc-def0-1234-56789abcdef00", &guid));
+}
+
+TEST(ParseGuid, RejectsNonHexCharacters) {
+  GUID guid{};
+  EXPECT_FALSE(ParseGuid("1234567g-9abc-def0-1234-56789abcdef0", &guid));
+}
+
+TEST(ParseGuid, RejectsMissingDashes) {
+  GUID guid{};
+  EXPECT_FALSE(ParseGuid("123456789abcdef0123456789abcdef0", &guid));
+}
+
+TEST(ParseGuid, RejectsUnbalancedBraces) {
+  GUID guid{};
+  EXPECT_FALSE(ParseGuid("{12345678-9abc-def0-1234-56789abcdef0", &guid));
+  EXPECT_FALSE(ParseGuid("12345678-9abc-def0-1234-56789abcdef0}", &guid));
+}
+
+TEST(ParseGuid, RejectsInvalidUtf8) {
+  GUID guid{};
+  EXPECT_FALSE(ParseGuid("\xff\xfe\xfd", &guid));
+}
+
+// --- XmlEscape -------------------------------------------------------------
+
+TEST(XmlEscape, LeavesPlainTextAlone) {
+  EXPECT_EQ(XmlEscape("Hello world 123"), "Hello world 123");
+  EXPECT_EQ(XmlEscape(""), "");
+}
+
+TEST(XmlEscape, EscapesAllFiveSpecialCharacters) {
+  EXPECT_EQ(XmlEscape("&<>\"'"), "&amp;&lt;&gt;&quot;&apos;");
+}
+
+TEST(XmlEscape, EscapesAmpersandOnlyOnce) {
+  EXPECT_EQ(XmlEscape("a&amp;b"), "a&amp;amp;b");
+}
+
+TEST(XmlEscape, KeepsUtf8Bytes) {
+  EXPECT_EQ(XmlEscape("h\xC3\xA9llo \xE2\x9C\x93"), "h\xC3\xA9llo \xE2\x9C\x93");
+}
+
+TEST(XmlEscape, NeutralisesMarkupInjection) {
+  EXPECT_EQ(XmlEscape("\"><script>x</script>"),
+            "&quot;&gt;&lt;script&gt;x&lt;/script&gt;");
+}
+
+// --- HResultToString -------------------------------------------------------
+
+TEST(HResultToString, FormatsAsEightHexDigits) {
+  EXPECT_EQ(HResultToString(S_OK), "0x00000000");
+  EXPECT_EQ(HResultToString(E_FAIL), "0x80004005");
+  EXPECT_EQ(HResultToString(E_INVALIDARG), "0x80070057");
+  EXPECT_EQ(HResultToString(static_cast<HRESULT>(0x12)), "0x00000012");
+}
+
+// --- GetString -------------------------------------------------------------
+
+TEST(GetString, ReturnsStringValue) {
+  EncodableMap map{{EncodableValue("k"), EncodableValue("v")}};
+  const std::string* value = GetString(map, "k");
+  ASSERT_NE(value, nullptr);
+  EXPECT_EQ(*value, "v");
+}
+
+TEST(GetString, ReturnsNullForMissingKey) {
+  EncodableMap map;
+  EXPECT_EQ(GetString(map, "k"), nullptr);
+}
+
+TEST(GetString, ReturnsNullForNonStringValue) {
+  EncodableMap map{{EncodableValue("n"), EncodableValue(42)},
+                   {EncodableValue("null"), EncodableValue()}};
+  EXPECT_EQ(GetString(map, "n"), nullptr);
+  EXPECT_EQ(GetString(map, "null"), nullptr);
+}
+
+// --- BuildToastXml ---------------------------------------------------------
+
+TEST(BuildToastXml, UsesRawXmlWhenGiven) {
+  EncodableMap args{{EncodableValue("xml"), EncodableValue("<toast/>")},
+                    {EncodableValue("title"), EncodableValue("ignored")}};
+  EXPECT_EQ(BuildToastXml(args), "<toast/>");
+}
+
+TEST(BuildToastXml, BuildsGenericToastFromFields) {
+  EncodableMap args{{EncodableValue("title"), EncodableValue("T")},
+                    {EncodableValue("body"), EncodableValue("B")},
+                    {EncodableValue("arguments"), EncodableValue("a=1")}};
+  EXPECT_EQ(BuildToastXml(args),
+            "<toast launch=\"a=1\"><visual><binding template=\"ToastGeneric\">"
+            "<text>T</text><text>B</text></binding></visual></toast>");
+}
+
+TEST(BuildToastXml, MissingFieldsBecomeEmpty) {
+  EXPECT_EQ(BuildToastXml(EncodableMap{}),
+            "<toast launch=\"\"><visual><binding template=\"ToastGeneric\">"
+            "<text></text><text></text></binding></visual></toast>");
+}
+
+TEST(BuildToastXml, EscapesFields) {
+  EncodableMap args{{EncodableValue("title"), EncodableValue("<b>&")},
+                    {EncodableValue("body"), EncodableValue("\"q\"")},
+                    {EncodableValue("arguments"), EncodableValue("a=\"1\"&b=2")}};
+  EXPECT_EQ(BuildToastXml(args),
+            "<toast launch=\"a=&quot;1&quot;&amp;b=2\"><visual><binding "
+            "template=\"ToastGeneric\"><text>&lt;b&gt;&amp;</text>"
+            "<text>&quot;q&quot;</text></binding></visual></toast>");
+}
+
+TEST(BuildToastXml, NonStringXmlFallsBackToFields) {
+  EncodableMap args{{EncodableValue("xml"), EncodableValue(5)},
+                    {EncodableValue("title"), EncodableValue("T")}};
+  EXPECT_NE(BuildToastXml(args).find("<text>T</text>"), std::string::npos);
+}
+
+// --- Receive path: payload, toast activation, launch kind -------------------
+
+namespace {
+
+std::vector<uint8_t> Bytes(const EncodableValue& value) {
+  const auto* bytes = std::get_if<std::vector<uint8_t>>(&value);
+  return bytes ? *bytes : std::vector<uint8_t>{0xEE};
+}
+
+std::string Str(const EncodableMap& map, const char* key) {
+  const std::string* s = GetString(map, key);
+  return s ? *s : "<missing>";
+}
+
+}  // namespace
+
+TEST(WideToUtf8, EmptyIsEmpty) { EXPECT_EQ(WideToUtf8(L""), ""); }
+
+TEST(WideToUtf8, Ascii) { EXPECT_EQ(WideToUtf8(L"hello"), "hello"); }
+
+TEST(WideToUtf8, NonAscii) {
+  EXPECT_EQ(WideToUtf8(L"caf\xE9 \x43F\x440\x438\x432\x435\x442"),
+            "caf\xC3\xA9 \xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82");
+}
+
+TEST(WideToUtf8, EmojiSurrogatePair) {
+  // U+1F600 is the pair D83D DE00 in UTF-16 and F0 9F 98 80 in UTF-8.
+  EXPECT_EQ(WideToUtf8(L"\xD83D\xDE00"), "\xF0\x9F\x98\x80");
+}
+
+TEST(WideToUtf8, EmbeddedNulIsKept) {
+  const std::wstring text(L"a\0b", 3);
+  EXPECT_EQ(WideToUtf8(text), std::string("a\0b", 3));
+}
+
+TEST(WideToUtf8, LoneSurrogateBecomesReplacementCharacter) {
+  EXPECT_EQ(WideToUtf8(L"a\xD83D" L"b"), "a\xEF\xBF\xBD" "b");
+}
+
+TEST(WideToUtf8, LargeInput) {
+  const std::wstring text(1 << 20, static_cast<wchar_t>(0xE9));
+  const std::string out = WideToUtf8(text);
+  ASSERT_EQ(out.size(), 2u << 20);
+  EXPECT_EQ(out.substr(0, 4), "\xC3\xA9\xC3\xA9");
+}
+
+TEST(PayloadToValue, EmptyPayloadIsEmptyBytes) {
+  EXPECT_TRUE(Bytes(PayloadToValue(nullptr, 0)).empty());
+  const uint8_t unused = 1;
+  EXPECT_TRUE(Bytes(PayloadToValue(&unused, 0)).empty());
+}
+
+TEST(PayloadToValue, BytesAreUnchanged) {
+  const uint8_t data[] = {'{', '"', 'a', '"', ':', '1', '}'};
+  EXPECT_EQ(Bytes(PayloadToValue(data, sizeof(data))),
+            std::vector<uint8_t>(data, data + sizeof(data)));
+}
+
+TEST(PayloadToValue, Utf8EmojiBytesAreUnchanged) {
+  const uint8_t data[] = {0xF0, 0x9F, 0x98, 0x80, 'o', 'k'};
+  EXPECT_EQ(Bytes(PayloadToValue(data, sizeof(data))),
+            std::vector<uint8_t>(data, data + sizeof(data)));
+}
+
+TEST(PayloadToValue, InvalidUtf8IsNotValidatedOrChanged) {
+  // Dart decodes with allowMalformed; native must not alter or drop bytes.
+  const uint8_t data[] = {0xFF, 0xFE, 0xC0, 0x80, 'x', 0x00, 'y'};
+  EXPECT_EQ(Bytes(PayloadToValue(data, sizeof(data))),
+            std::vector<uint8_t>(data, data + sizeof(data)));
+}
+
+TEST(PayloadToValue, LargePayload) {
+  std::vector<uint8_t> data(4 << 20);
+  for (size_t i = 0; i < data.size(); ++i) {
+    data[i] = static_cast<uint8_t>(i * 31);
+  }
+  EXPECT_EQ(Bytes(PayloadToValue(data.data(), data.size())), data);
+}
+
+TEST(MakeToastActivation, ArgumentsAndUserInput) {
+  const EncodableMap map = MakeToastActivation(
+      L"action=reply&id=7", {{L"reply", L"hi \U0001F600"}, {L"choice", L"b"}});
+  EXPECT_EQ(Str(map, "arguments"), "action=reply&id=7");
+  const auto* input =
+      std::get_if<EncodableMap>(&map.at(EncodableValue("userInput")));
+  ASSERT_NE(input, nullptr);
+  EXPECT_EQ(input->size(), 2u);
+  EXPECT_EQ(Str(*input, "reply"), "hi \xF0\x9F\x98\x80");
+  EXPECT_EQ(Str(*input, "choice"), "b");
+}
+
+TEST(MakeToastActivation, EmptyArgumentsAndInput) {
+  const EncodableMap map = MakeToastActivation(L"", {});
+  EXPECT_EQ(Str(map, "arguments"), "");
+  const auto* input =
+      std::get_if<EncodableMap>(&map.at(EncodableValue("userInput")));
+  ASSERT_NE(input, nullptr);
+  EXPECT_TRUE(input->empty());
+}
+
+TEST(MakeToastActivation, HasNoKindUnlessGiven) {
+  EXPECT_EQ(MakeToastActivation(L"a", {}).count(EncodableValue("kind")), 0u);
+  EXPECT_EQ(Str(MakeToastActivation(L"a", {}, "toast"), "kind"), "toast");
+}
+
+TEST(MakeToastActivation, DuplicateInputKeyKeepsLast) {
+  const EncodableMap map = MakeToastActivation(L"", {{L"k", L"1"}, {L"k", L"2"}});
+  const auto* input =
+      std::get_if<EncodableMap>(&map.at(EncodableValue("userInput")));
+  ASSERT_NE(input, nullptr);
+  EXPECT_EQ(Str(*input, "k"), "2");
+}
+
+TEST(ActivationKindName, MapsEveryKind) {
+  EXPECT_STREQ(ActivationKindName(ActivationKind::kLaunch), "launch");
+  EXPECT_STREQ(ActivationKindName(ActivationKind::kPush), "push");
+  EXPECT_STREQ(ActivationKindName(ActivationKind::kToast), "toast");
+}
+
+TEST(MakeActivation, LaunchAndUnknownHaveOnlyKind) {
+  const EncodableMap launch = MakeActivation("launch");
+  EXPECT_EQ(launch.size(), 1u);
+  EXPECT_EQ(Str(launch, "kind"), "launch");
+  EXPECT_EQ(Str(MakeActivation("unknown"), "kind"), "unknown");
+}
+
+TEST(MakePushActivation, KindAndPayload) {
+  const uint8_t data[] = {'h', 'i'};
+  const EncodableMap map = MakePushActivation(data, sizeof(data));
+  EXPECT_EQ(Str(map, "kind"), "push");
+  EXPECT_EQ(Bytes(map.at(EncodableValue("payload"))),
+            (std::vector<uint8_t>{'h', 'i'}));
+}
+
+TEST(MakePushActivation, EmptyPayload) {
+  const EncodableMap map = MakePushActivation(nullptr, 0);
+  EXPECT_TRUE(Bytes(map.at(EncodableValue("payload"))).empty());
+}
+
+// --- Packaged or unpackaged -------------------------------------------------
+
+TEST(IsPackagedResult, NoPackageIsUnpackaged) {
+  EXPECT_FALSE(IsPackagedResult(15700));  // APPMODEL_ERROR_NO_PACKAGE
+}
+
+TEST(IsPackagedResult, InsufficientBufferMeansPackaged) {
+  // The plugin asks with no buffer, so a packaged process gets this.
+  EXPECT_TRUE(IsPackagedResult(ERROR_INSUFFICIENT_BUFFER));
+}
+
+TEST(IsPackagedResult, SuccessMeansPackaged) {
+  EXPECT_TRUE(IsPackagedResult(ERROR_SUCCESS));
+}
+
+TEST(IsPackagedResult, OtherErrorsAreTreatedAsUnpackaged) {
+  EXPECT_FALSE(IsPackagedResult(ERROR_INVALID_PARAMETER));
+  EXPECT_FALSE(IsPackagedResult(ERROR_ACCESS_DENIED));
+}
+
+TEST(RuntimeModeName, NamesBothModes) {
+  EXPECT_STREQ(RuntimeModeName(true), "packaged");
+  EXPECT_STREQ(RuntimeModeName(false), "bootstrapper");
+}
+
+}  // namespace test
+}  // namespace flutter_wns_push
