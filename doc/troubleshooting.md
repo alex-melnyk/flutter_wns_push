@@ -1,12 +1,17 @@
 # Troubleshooting
 
-First call `FlutterWnsPush.getStatus()` and look at `bootstrapResult`, the registration state
+First call `FlutterWnsPush.getStatus()` and look at `runtimeMode` (`packaged` or `bootstrapper`), `packaged`, `bootstrapResult`, the registration state
 and the last error. HRESULT values are shown as `0x%08X`.
 
 | Symptom | Cause | Fix |
 |---|---|---|
 | `isSupported()` is `false`, `bootstrapResult` is a failure HRESULT from `MddBootstrapInitialize2` | Windows App Runtime 1.8 is not installed, or the bootstrapper DLL is not next to the exe | Install the runtime (`WindowsAppRuntimeInstall-x64.exe --quiet`). Ship `Microsoft.WindowsAppRuntime.Bootstrap.dll` in the exe's folder. |
 | `bootstrapResult` is OK but `isSupported()` is `false` | Push is not supported for this process (old Windows, or the runtime is too old) | Use Windows 10 1809 or later and runtime 1.8. Read `getStatus()` for the last error. |
+| Packaged app: `getStatus().packaged` is `false` | The exe runs outside the package (started from the build folder, not the installed app) | Start the installed package from the Start menu or by its AUMID. |
+| Packaged app does not start, or "dependency not found" on install | The Windows App Runtime 1.8 framework package is not installed (side-loaded MSIX) | Install the Windows App Runtime 1.8 first, or install through the Store or App Installer. |
+| Packaged app: a push does not start the closed app | The push activator is missing or its class id is not the remote ID; WNS mapping is by another Package Family Name | Check the `com:ExeServer` with `----WindowsAppRuntimePushServer:` and its class id. Ask Microsoft to map the Package Family Name from `getStatus().packageFamilyName`. A different signing certificate changes it. |
+| Packaged app: a toast click does not start the closed app | The toast activator CLSID in the manifest does not match, or the `----AppNotificationActivated:` server is missing | Compare `ToastActivatorCLSID` and the `com:Class` id. |
+| MSIX install fails: "publisher does not match" or certificate not trusted | A self-signed test certificate is not trusted on this PC | Import the certificate into `LocalMachine\TrustedPeople` (elevated), then install again. |
 | Registration fails for toasts (`AppNotificationManager.Register` in the last error) | The app runs elevated, or the exe has no display name or icon | Run the app as a normal user. Give the exe a name and an icon. |
 | `createChannel` fails with `channel_failed` | No internet or WNS is not reachable; the remote ID is not a GUID; a proxy blocks the request | Check the connection. Pass a GUID. Read `details['hresult']`. Try again later: the call can fail while the PC is offline. |
 | `createChannel` works but no push ever arrives | Channel creation accepts any GUID, so it does not prove the setup. The mapping request is not done, or the remote ID is wrong | Do the [mapping request](setup.md). Try the other ID (Object ID, then client ID). |

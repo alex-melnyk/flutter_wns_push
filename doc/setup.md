@@ -42,12 +42,15 @@ The bootstrapper accepts any installed 1.8.x runtime. The runtime is shared betw
 
 ### Unpackaged and packaged apps
 
+The plugin works in both and detects the mode at startup. Details and manifests:
+[packaging](packaging.md).
+
 - **Unpackaged** (a plain `.exe` from any installer, no MSIX): the plugin loads the runtime
-  through the bootstrapper API at startup. This is the supported default.
-  Limits: a raw push reaches the app only while it runs, and toasts show the exe's name and icon.
-- **Packaged or sparse-packaged** (package identity): the bootstrap call becomes a no-op
-  (`OnPackageIdentity_NOOP`). Identity is what is needed to wake a closed app; that part is
-  not built yet. See [Limitations](../README.md#status-and-limitations).
+  through the bootstrapper API. Install the runtime and ship the bootstrapper DLL as above.
+  A raw push reaches the app only while it runs.
+- **Packaged (MSIX) or sparse package** (package identity): the plugin does not call the
+  bootstrapper. The manifest declares the Windows App Runtime 1.8 dependency and the push and
+  toast activators, which also lets a push or a toast click start a closed app.
 
 Other requirements:
 
@@ -134,3 +137,6 @@ there; other libraries use the **Application (client) ID**.
 channel for any GUID, so the choice only shows when the server sends: create a channel with a
 candidate ID, send a test push to its URI, and keep the ID whose URI accepts the push. The
 server always uses the **client ID** to get its token.
+
+In a **packaged** app the remote ID is also the class id of the push activator in the manifest
+([packaging](packaging.md)); use the same GUID in both places.

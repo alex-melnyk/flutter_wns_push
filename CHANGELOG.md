@@ -2,13 +2,18 @@
 
 * First release.
 * Windows push notifications (WNS) through the Windows App SDK 1.8
-  `PushNotificationManager`, for unpackaged Win32 apps (bootstrapper API).
+  `PushNotificationManager`, for any Flutter Windows app: unpackaged (bootstrapper API) and
+  packaged (MSIX or sparse package, framework dependency and COM activators in the manifest).
+  The plugin detects package identity at startup; `getStatus()` reports `packaged`,
+  `packageFamilyName` and `runtimeMode`.
 * `isSupported`, `createChannel`, `unregister`, `getInitialActivation`,
   `showToast`, `onRawMessage`, `onToastActivated`, `getStatus`.
 * Local toasts and toast clicks through `AppNotificationManager`.
+* Example app with an MSIX packaging script and manifest.
 * Dart and native (gtest) unit tests, a Windows CI workflow, a test sender script and
-  setup, server and troubleshooting documentation.
-* Known limitations: delivery from a real WNS sender is not verified end to end yet; the
-  correct remote ID (Entra Object ID or client ID) is not verified with this package; raw
-  pushes reach an unpackaged app only while it runs (waking a closed app needs package
-  identity, not built yet).
+  setup, packaging, client, server and troubleshooting documentation.
+* Known limitations: delivery from a real WNS sender is not verified end to end yet, in either
+  mode; the correct remote ID (Entra Object ID or client ID) is not verified with this package;
+  in an unpackaged app a raw push reaches the app only while it runs (waking a closed app needs
+  package identity); the packaged manifests follow Microsoft's documentation but are not
+  verified with a real push.

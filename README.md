@@ -1,30 +1,64 @@
 # flutter_wns_push
 
-Windows push notifications (WNS) for Flutter desktop apps.
+A general-purpose, standalone Flutter plugin for Windows push notifications (WNS). It works in
+**any Flutter Windows app**, packaged (MSIX or sparse package) or unpackaged (a plain `.exe`
+from any installer). Open source, MIT license.
 
-The plugin uses the Windows App SDK `Microsoft.Windows.PushNotifications.PushNotificationManager`
-for the push channel and `Microsoft.Windows.AppNotifications.AppNotificationManager` for toasts.
-It works in a plain, **unpackaged** Win32 app (an `.exe` installed by any installer, no MSIX):
-it loads the Windows App Runtime through the bootstrapper API at startup.
+It uses the Windows App SDK `Microsoft.Windows.PushNotifications.PushNotificationManager` for the
+push channel and `Microsoft.Windows.AppNotifications.AppNotificationManager` for toasts.
 
-It has no dependency on other notification plugins.
+**Why this package:** it is lightweight, has no dependency on other notification packages, and
+works for both MSIX and unpackaged apps with the same Dart API.
+
+## What you need
+
+- Your own **Microsoft Entra app registration** and client secret:
+  [setup, section 2](doc/setup.md).
+- The **WNS mapping request** to Microsoft, once per app registration:
+  [setup, section 3](doc/setup.md).
+- **Windows App Runtime 1.8** on your users' PCs, or the MSIX framework dependency:
+  [setup, section 1](doc/setup.md) and [packaging](doc/packaging.md).
+- Your own **server or backend** that sends the pushes: [server side](doc/server.md).
+- For packaged apps, the **manifest entries**: [packaging](doc/packaging.md).
 
 | | |
 |---|---|
 | Platform | Windows 10 1809+ / Windows 11, x64 and ARM64 |
 | Windows App SDK | 1.8 (NuGet `Microsoft.WindowsAppSDK.Foundation` 1.8) |
-| Runtime needed on the user's PC | Windows App Runtime 1.8 |
+| Runtime needed on the user's PC | Windows App Runtime 1.8 (unpackaged: install it; packaged: the manifest dependency) |
+
+## Packaged and unpackaged apps
+
+The plugin detects at startup whether the process has package identity and picks the mode.
+`getStatus()` reports it (`packaged`, `packageFamilyName`, `runtimeMode`). The Dart API is the
+same in both modes.
+
+| | Unpackaged (plain exe) | Packaged (MSIX) | Sparse package (exe + identity) |
+|---|---|---|---|
+| Windows App Runtime | Installed separately; the plugin calls the bootstrapper | Manifest framework dependency; no bootstrapper | Manifest framework dependency |
+| Package identity | No | Yes | Yes (external location) |
+| Raw push while the app runs | Yes | Yes | Yes |
+| Raw push starts a closed app | No | Yes (COM activator in the manifest) | Yes (COM activator in the manifest) |
+| Toast click starts a closed app | Yes, handled by the runtime | Yes (activator in the manifest) | Yes (activator in the manifest) |
+| WNS mapping by | Entra app (tenant, client and object ID) | Package Family Name, with the Entra app | Package Family Name, with the Entra app |
+| Installer | Any (MSI, Inno Setup, zip) | MSIX, App Installer, Store | MSI plus a registration step |
+| Extra setup | Ship the bootstrapper DLL and the runtime installer | Manifest entries | Manifest entries and the package registration |
+
+Details: [Packaging and manifests](doc/packaging.md).
 
 ## Status and limitations
 
-- Verified on Windows 11: runtime bootstrap, channel creation, local toasts and toast clicks.
-- **Delivery from a real WNS sender has not been verified end to end yet.** Channel creation
-  succeeds for any GUID, so it does not prove that pushes arrive. The receive path is covered
-  by unit tests (native and Dart) with simulated events only.
+- Verified on Windows 11: runtime bootstrap (unpackaged), channel creation, local toasts and
+  toast clicks.
+- **Delivery from a real WNS sender has not been verified end to end yet**, in either mode.
+  Channel creation succeeds for any GUID, so it does not prove that pushes arrive. The receive
+  path is covered by unit tests (native and Dart) with simulated events only.
+- The packaged mode (manifest, activators) follows Microsoft's documentation and is packed in CI,
+  but a packaged run with a real push has not been verified yet.
 - Which ID `createChannel` needs (Entra Object ID or client ID) is not yet verified with this
   package. Try the Object ID first. See [setup](doc/setup.md).
 - In an unpackaged app a raw push reaches the app **only while it runs**. Waking a closed app
-  needs package identity (see "Phase 2" below). This is not built yet.
+  needs package identity ([packaging](doc/packaging.md)).
 - The Entra app must be mapped to WNS by Microsoft before a server can send. See
   [setup](doc/setup.md).
 
@@ -32,6 +66,7 @@ It has no dependency on other notification plugins.
 
 - [Setup](doc/setup.md): requirements, runtime install and shipping, Microsoft Entra app
   registration, the WNS mapping request, the remote ID.
+- [Packaging and manifests](doc/packaging.md): MSIX, sparse package, unpackaged, activation.
 - [Client integration](doc/client.md): API, renewal, logout, threading.
 - [Server side](doc/server.md): token, sending raw and toast pushes, response codes, privacy.
 - [Troubleshooting](doc/troubleshooting.md): symptoms, causes, fixes.
@@ -97,7 +132,7 @@ flutter run -d windows --dart-define=WNS_REMOTE_ID=<guid>
 
 The example shows `isSupported` and the bootstrap result, has a field for the remote ID, a
 "Create channel" button (the URI can be copied), a "Show local test toast" button, and a log of
-raw messages and toast clicks.
+raw messages and toast clicks. It also builds as MSIX (packaged mode): see [packaging](doc/packaging.md).
 
 ## Testing
 
@@ -131,43 +166,14 @@ the Windows App Runtime 1.8; the CI runs analyze, the Dart tests, `dart pub publ
 process or shows system toasts. WNS is the push service of Windows, and the Windows App SDK is
 its supported client API for desktop apps.
 
-**Do I need MSIX?** No. This plugin works in an unpackaged app. MSIX (or a sparse package) gives
-package identity, which is needed to wake a closed app on a push; that part is not built yet.
+**Do I need MSIX?** No. The plugin works in unpackaged and packaged apps. MSIX (or a sparse package) gives
+package identity, which is needed to wake a closed app on a push.
 
 **Can the client secret be in the app?** No. Keep it on your server.
 
-## Phase 2: wake a closed app (not built yet)
+## Waking a closed app
 
-Not built yet. In an unpackaged app, a raw push reaches the app only while it runs. To start a
-closed app on a push (and to have a stable app identity for toasts), the app needs package
-identity and a COM activator:
-
-1. **Sparse package ("package with external location")**: an `AppxManifest.xml` with
-   `<uap10:AllowExternalContent>true`, `<Application ... uap10:TrustLevel="mediumIL"
-   uap10:RuntimeBehavior="win32App">`, a publisher matching the app's code-signing certificate,
-   and a dependency on `Microsoft.WindowsAppRuntime.1.8`. Packed with `makeappx` and signed with
-   the same certificate as the exe.
-2. **Installer**: the MSI registers the sparse package per user with the install folder as the
-   external location (`Add-AppxPackage -ExternalLocation <install dir>` /
-   `PackageManager.AddPackageByUriAsync` with `ExternalLocationUri`), and removes it on
-   uninstall.
-3. **Exe manifest**: the app's `.manifest` gets `<msix xmlns="urn:schemas-microsoft-com:msix.v1"
-   publisher="..." packageName="..." applicationId="..."/>` matching the sparse package, so the
-   process runs with identity.
-4. **COM activators** in the package manifest, as in the Windows App SDK push quickstart for
-   packaged apps:
-   - push: `<com:Extension Category="windows.comServer">` with an `ExeServer` for the exe,
-     `Arguments="----WindowsAppRuntimePushServer:"`, and a `com:Class` whose `Id` is the Entra
-     app GUID used as the remote ID;
-   - toast clicks: `<desktop:Extension Category="windows.toastNotificationActivation">` with a
-     `ToastActivatorCLSID`, plus the matching `windows.comServer` class with
-     `Arguments="----AppNotificationActivated:"`.
-5. **Plugin**: on start, read `AppInstance.GetActivatedEventArgs()`; for
-   `ExtendedActivationKind.Push` return the payload from `getInitialActivation()` (already wired)
-   and take a deferral while Dart handles it. With identity, the bootstrap call becomes a no-op
-   (`OnPackageIdentity_NOOP` is already set).
-6. **Mapping and remote ID**: with identity, WNS maps the app by its Package Family Name (ask Microsoft to map it, as in the mapping request in [setup](doc/setup.md)); re-test which Entra ID
-   `createChannel` needs.
+See [Packaging and manifests](doc/packaging.md).
 
 ## License
 
