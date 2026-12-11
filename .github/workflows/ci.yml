@@ -11,6 +11,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # flutter-action's setup script needs unzip, which the Windows image lacks.
+      - name: Install unzip
+        run: choco install unzip -y --no-progress
+
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
