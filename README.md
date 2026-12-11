@@ -48,8 +48,8 @@ Details: [Packaging and manifests](doc/packaging.md).
 
 ## Status and limitations
 
-- Verified on Windows 11: runtime bootstrap (unpackaged), channel creation, local toasts and
-  toast clicks.
+- Verified on Windows 11: runtime bootstrap (unpackaged), channel creation and showing local
+  toasts. Toast clicks are covered by unit tests only.
 - **Delivery from a real WNS sender has not been verified end to end yet**, in either mode.
   Channel creation succeeds for any GUID, so it does not prove that pushes arrive. The receive
   path is covered by unit tests (native and Dart) with simulated events only.
