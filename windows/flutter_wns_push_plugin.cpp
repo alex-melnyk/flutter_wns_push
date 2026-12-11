@@ -4,6 +4,7 @@
 
 #include <windows.h>
 
+#include <appmodel.h>
 #include <MddBootstrap.h>
 
 #include <winrt/Windows.Foundation.h>
@@ -111,6 +112,9 @@ struct FlutterWnsPushPlugin::Impl {
   HRESULT bootstrap_hr = E_PENDING;
   bool bootstrapped = false;
   bool runtime_dll_loaded = false;
+  // Process has package identity (MSIX or sparse package).
+  bool packaged = false;
+  std::string package_family_name;
   bool push_supported = false;
   bool push_registered = false;
   bool toast_registered = false;
@@ -202,32 +206,58 @@ FlutterWnsPushPlugin::~FlutterWnsPushPlugin() {
 void FlutterWnsPushPlugin::Initialize() {
   Impl& s = *impl_;
 
-  // 1. Bootstrap the Windows App Runtime for this unpackaged process. Any
-  //    installed runtime of the same major.minor release is accepted
-  //    (minVersion 0). If the process already has package identity (packaged
-  //    or sparse-packaged app), this is a no-op.
-  PACKAGE_VERSION min_version{};
-  s.bootstrap_hr = ::MddBootstrapInitialize2(
-      WNS_WINAPPSDK_MAJOR_MINOR, L"", min_version,
-      MddBootstrapInitializeOptions_OnPackageIdentity_NOOP);
-  if (FAILED(s.bootstrap_hr)) {
-    s.RecordError("MddBootstrapInitialize2", HResultToString(s.bootstrap_hr));
-    return;
-  }
-  s.bootstrapped = true;
-
-  // 2. Load the runtime DLL from the framework package. This is what the
-  //    SDK's UndockedRegFreeWinRT auto-initializer does: it enables
-  //    activation of the Microsoft.Windows.* runtime classes in an
-  //    unpackaged process.
-  s.runtime_dll_loaded =
-      ::LoadLibraryExW(L"Microsoft.WindowsAppRuntime.dll", nullptr, 0) !=
-      nullptr;
-  if (!s.runtime_dll_loaded) {
-    s.RecordError("LoadLibrary(Microsoft.WindowsAppRuntime.dll)",
-                  HResultToString(HRESULT_FROM_WIN32(::GetLastError())));
+  // 0. Does the process have package identity (MSIX, or a sparse package with
+  //    external location)? GetCurrentPackageFullName answers
+  //    APPMODEL_ERROR_NO_PACKAGE for an unpackaged process.
+  UINT32 name_length = 0;
+  s.packaged = IsPackagedResult(::GetCurrentPackageFullName(&name_length, nullptr));
+  if (s.packaged) {
+    UINT32 family_length = 0;
+    ::GetCurrentPackageFamilyName(&family_length, nullptr);
+    if (family_length > 1) {
+      std::wstring family(family_length, L'\0');
+      if (::GetCurrentPackageFamilyName(&family_length, family.data()) ==
+          ERROR_SUCCESS) {
+        family.resize(family_length > 0 ? family_length - 1 : 0);
+        s.package_family_name = WideToUtf8(family);
+      }
+    }
   }
 
+  if (s.packaged) {
+    // Packaged: the app's manifest declares the Windows App Runtime framework
+    // dependency, so the runtime is already in the package graph. Do not call
+    // the bootstrapper.
+    s.bootstrap_hr = S_OK;
+    s.bootstrapped = true;
+  } else {
+    // 1. Unpackaged: bootstrap the Windows App Runtime for this process. Any
+    //    installed runtime of the same major.minor release is accepted
+    //    (minVersion 0).
+    PACKAGE_VERSION min_version{};
+    s.bootstrap_hr = ::MddBootstrapInitialize2(
+        WNS_WINAPPSDK_MAJOR_MINOR, L"", min_version,
+        MddBootstrapInitializeOptions_OnPackageIdentity_NOOP);
+    if (FAILED(s.bootstrap_hr)) {
+      s.RecordError("MddBootstrapInitialize2", HResultToString(s.bootstrap_hr));
+      return;
+    }
+    s.bootstrapped = true;
+
+    // 2. Load the runtime DLL from the framework package. This is what the
+    //    SDK's UndockedRegFreeWinRT auto-initializer does: it enables
+    //    activation of the Microsoft.Windows.* runtime classes in an
+    //    unpackaged process.
+    s.runtime_dll_loaded =
+        ::LoadLibraryExW(L"Microsoft.WindowsAppRuntime.dll", nullptr, 0) !=
+        nullptr;
+    if (!s.runtime_dll_loaded) {
+      s.RecordError("LoadLibrary(Microsoft.WindowsAppRuntime.dll)",
+                    HResultToString(HRESULT_FROM_WIN32(::GetLastError())));
+    }
+  }
+
+==> windows/flutter_wns_push_plugin.cpp <==
   std::weak_ptr<MainThreadDispatcher> weak_dispatcher = dispatcher_;
 
   // 3. App notifications (toasts). The handler must be attached before
@@ -271,10 +301,9 @@ void FlutterWnsPushPlugin::Initialize() {
     s.RecordError("PushNotificationManager.Register", ErrorText(e));
   }
 
-  // 5. Record what started the process. Phase 2 (package identity + COM
-  //    activator) makes the "push" and "toast" kinds reachable for a closed
-  //    app; today a toast click on a closed unpackaged app already arrives
-  //    here as "toast".
+  // 5. Record what started the process. For a packaged app a push or a toast
+  //    click can start a closed app (COM activators in the manifest); for an
+  //    unpackaged app only a toast click on a closed app arrives here ("toast").
   try {
     auto activated = lifecycle::AppInstance::GetCurrent().GetActivatedEventArgs();
     switch (activated.Kind()) {
@@ -311,6 +340,11 @@ EncodableMap FlutterWnsPushPlugin::Status() const {
       {EncodableValue("bootstrapResult"),
        EncodableValue(HResultToString(s.bootstrap_hr))},
       {EncodableValue("bootstrapped"), EncodableValue(s.bootstrapped)},
+      {EncodableValue("packaged"), EncodableValue(s.packaged)},
+      {EncodableValue("packageFamilyName"),
+       EncodableValue(s.package_family_name)},
+      {EncodableValue("runtimeMode"),
+       EncodableValue(RuntimeModeName(s.packaged))},
       {EncodableValue("runtimeLoaded"), EncodableValue(s.runtime_dll_loaded)},
       {EncodableValue("pushSupported"), EncodableValue(s.push_supported)},
       {EncodableValue("pushRegistered"), EncodableValue(s.push_registered)},

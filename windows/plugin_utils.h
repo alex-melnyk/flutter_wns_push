@@ -60,6 +60,17 @@ flutter::EncodableMap MakeActivation(const char* kind);
 // {"kind": "push", "payload": bytes}.
 flutter::EncodableMap MakePushActivation(const uint8_t* data, size_t size);
 
+// Whether GetCurrentPackageFullName's result means the process has package
+// identity. It answers ERROR_INSUFFICIENT_BUFFER (when asked with no buffer) or
+// ERROR_SUCCESS for a packaged or sparse-packaged process and
+// APPMODEL_ERROR_NO_PACKAGE (15700) for an unpackaged one. Any other result is
+// treated as unpackaged.
+bool IsPackagedResult(long result);
+
+// "packaged" (the manifest declares the Windows App Runtime dependency, no
+// bootstrapper) or "bootstrapper" (unpackaged, MddBootstrapInitialize2).
+const char* RuntimeModeName(bool packaged);
+
 }  // namespace flutter_wns_push
 
 #endif  // FLUTTER_PLUGIN_FLUTTER_WNS_PUSH_PLUGIN_UTILS_H_

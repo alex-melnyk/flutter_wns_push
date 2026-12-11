@@ -140,4 +140,12 @@ flutter::EncodableMap MakePushActivation(const uint8_t* data, size_t size) {
   return map;
 }
 
+bool IsPackagedResult(long result) {
+  return result == ERROR_SUCCESS || result == ERROR_INSUFFICIENT_BUFFER;
+}
+
+const char* RuntimeModeName(bool packaged) {
+  return packaged ? "packaged" : "bootstrapper";
+}
+
 }  // namespace flutter_wns_push

@@ -175,6 +175,26 @@ void main() {
       expect(s.lastError, 'boom');
     });
 
+    test('packaged process reports its family name', () {
+      final s = WnsStatus.fromMap({
+        'packaged': true,
+        'packageFamilyName': 'Example.App_abc123',
+        'runtimeMode': 'packaged',
+      });
+      expect(s.packaged, isTrue);
+      expect(s.packageFamilyName, 'Example.App_abc123');
+      expect(s.runtimeMode, 'packaged');
+    });
+
+    test('unpackaged process and old native sides', () {
+      final s = WnsStatus.fromMap({'runtimeMode': 'bootstrapper'});
+      expect(s.packaged, isFalse);
+      expect(s.packageFamilyName, '');
+      expect(s.runtimeMode, 'bootstrapper');
+      expect(WnsStatus.fromMap(const {}).packaged, isFalse);
+      expect(WnsStatus.fromMap(const {}).runtimeMode, isNull);
+    });
+
     test('empty map gives safe defaults', () {
       final s = WnsStatus.fromMap(const {});
       expect(s.windowsAppSdk, isNull);

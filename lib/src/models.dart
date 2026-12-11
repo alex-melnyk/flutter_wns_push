@@ -95,10 +95,24 @@ class WnsStatus {
   /// Windows App SDK (Foundation) package version the plugin was built with.
   String? get windowsAppSdk => values['windowsAppSdk'] as String?;
 
-  /// HRESULT of MddBootstrapInitialize2, e.g. `0x00000000`.
+  /// HRESULT of MddBootstrapInitialize2, e.g. `0x00000000`. Packaged
+  /// processes do not call it and report `0x00000000`.
   String? get bootstrapResult => values['bootstrapResult'] as String?;
 
   bool get bootstrapped => values['bootstrapped'] == true;
+
+  /// `true` when the process has package identity (MSIX or a sparse package).
+  /// Then the manifest declares the Windows App Runtime dependency and the
+  /// bootstrapper is not used.
+  bool get packaged => values['packaged'] == true;
+
+  /// Package Family Name of a packaged process, empty otherwise. WNS maps a
+  /// packaged app by this name.
+  String get packageFamilyName => values['packageFamilyName'] as String? ?? '';
+
+  /// `packaged` or `bootstrapper`.
+  String? get runtimeMode => values['runtimeMode'] as String?;
+
   bool get pushSupported => values['pushSupported'] == true;
   bool get pushRegistered => values['pushRegistered'] == true;
   bool get toastRegistered => values['toastRegistered'] == true;

@@ -328,5 +328,30 @@ TEST(MakePushActivation, EmptyPayload) {
   EXPECT_TRUE(Bytes(map.at(EncodableValue("payload"))).empty());
 }
 
+// --- Packaged or unpackaged -------------------------------------------------
+
+TEST(IsPackagedResult, NoPackageIsUnpackaged) {
+  EXPECT_FALSE(IsPackagedResult(15700));  // APPMODEL_ERROR_NO_PACKAGE
+}
+
+TEST(IsPackagedResult, InsufficientBufferMeansPackaged) {
+  // The plugin asks with no buffer, so a packaged process gets this.
+  EXPECT_TRUE(IsPackagedResult(ERROR_INSUFFICIENT_BUFFER));
+}
+
+TEST(IsPackagedResult, SuccessMeansPackaged) {
+  EXPECT_TRUE(IsPackagedResult(ERROR_SUCCESS));
+}
+
+TEST(IsPackagedResult, OtherErrorsAreTreatedAsUnpackaged) {
+  EXPECT_FALSE(IsPackagedResult(ERROR_INVALID_PARAMETER));
+  EXPECT_FALSE(IsPackagedResult(ERROR_ACCESS_DENIED));
+}
+
+TEST(RuntimeModeName, NamesBothModes) {
+  EXPECT_STREQ(RuntimeModeName(true), "packaged");
+  EXPECT_STREQ(RuntimeModeName(false), "bootstrapper");
+}
+
 }  // namespace test
 }  // namespace flutter_wns_push
