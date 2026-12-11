@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <vector>
 
 #include "plugin_utils.h"
 
@@ -186,6 +187,145 @@ TEST(BuildToastXml, NonStringXmlFallsBackToFields) {
   EncodableMap args{{EncodableValue("xml"), EncodableValue(5)},
                     {EncodableValue("title"), EncodableValue("T")}};
   EXPECT_NE(BuildToastXml(args).find("<text>T</text>"), std::string::npos);
+}
+
+// --- Receive path: payload, toast activation, launch kind -------------------
+
+namespace {
+
+std::vector<uint8_t> Bytes(const EncodableValue& value) {
+  const auto* bytes = std::get_if<std::vector<uint8_t>>(&value);
+  return bytes ? *bytes : std::vector<uint8_t>{0xEE};
+}
+
+std::string Str(const EncodableMap& map, const char* key) {
+  const std::string* s = GetString(map, key);
+  return s ? *s : "<missing>";
+}
+
+}  // namespace
+
+TEST(WideToUtf8, EmptyIsEmpty) { EXPECT_EQ(WideToUtf8(L""), ""); }
+
+TEST(WideToUtf8, Ascii) { EXPECT_EQ(WideToUtf8(L"hello"), "hello"); }
+
+TEST(WideToUtf8, NonAscii) {
+  EXPECT_EQ(WideToUtf8(L"caf\xE9 \x43F\x440\x438\x432\x435\x442"),
+            "caf\xC3\xA9 \xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82");
+}
+
+TEST(WideToUtf8, EmojiSurrogatePair) {
+  // U+1F600 is the pair D83D DE00 in UTF-16 and F0 9F 98 80 in UTF-8.
+  EXPECT_EQ(WideToUtf8(L"\xD83D\xDE00"), "\xF0\x9F\x98\x80");
+}
+
+TEST(WideToUtf8, EmbeddedNulIsKept) {
+  const std::wstring text(L"a\0b", 3);
+  EXPECT_EQ(WideToUtf8(text), std::string("a\0b", 3));
+}
+
+TEST(WideToUtf8, LoneSurrogateBecomesReplacementCharacter) {
+  EXPECT_EQ(WideToUtf8(L"a\xD83D" L"b"), "a\xEF\xBF\xBD" "b");
+}
+
+TEST(WideToUtf8, LargeInput) {
+  const std::wstring text(1 << 20, static_cast<wchar_t>(0xE9));
+  const std::string out = WideToUtf8(text);
+  ASSERT_EQ(out.size(), 2u << 20);
+  EXPECT_EQ(out.substr(0, 4), "\xC3\xA9\xC3\xA9");
+}
+
+TEST(PayloadToValue, EmptyPayloadIsEmptyBytes) {
+  EXPECT_TRUE(Bytes(PayloadToValue(nullptr, 0)).empty());
+  const uint8_t unused = 1;
+  EXPECT_TRUE(Bytes(PayloadToValue(&unused, 0)).empty());
+}
+
+TEST(PayloadToValue, BytesAreUnchanged) {
+  const uint8_t data[] = {'{', '"', 'a', '"', ':', '1', '}'};
+  EXPECT_EQ(Bytes(PayloadToValue(data, sizeof(data))),
+            std::vector<uint8_t>(data, data + sizeof(data)));
+}
+
+TEST(PayloadToValue, Utf8EmojiBytesAreUnchanged) {
+  const uint8_t data[] = {0xF0, 0x9F, 0x98, 0x80, 'o', 'k'};
+  EXPECT_EQ(Bytes(PayloadToValue(data, sizeof(data))),
+            std::vector<uint8_t>(data, data + sizeof(data)));
+}
+
+TEST(PayloadToValue, InvalidUtf8IsNotValidatedOrChanged) {
+  // Dart decodes with allowMalformed; native must not alter or drop bytes.
+  const uint8_t data[] = {0xFF, 0xFE, 0xC0, 0x80, 'x', 0x00, 'y'};
+  EXPECT_EQ(Bytes(PayloadToValue(data, sizeof(data))),
+            std::vector<uint8_t>(data, data + sizeof(data)));
+}
+
+TEST(PayloadToValue, LargePayload) {
+  std::vector<uint8_t> data(4 << 20);
+  for (size_t i = 0; i < data.size(); ++i) {
+    data[i] = static_cast<uint8_t>(i * 31);
+  }
+  EXPECT_EQ(Bytes(PayloadToValue(data.data(), data.size())), data);
+}
+
+TEST(MakeToastActivation, ArgumentsAndUserInput) {
+  const EncodableMap map = MakeToastActivation(
+      L"action=reply&id=7", {{L"reply", L"hi \U0001F600"}, {L"choice", L"b"}});
+  EXPECT_EQ(Str(map, "arguments"), "action=reply&id=7");
+  const auto* input =
+      std::get_if<EncodableMap>(&map.at(EncodableValue("userInput")));
+  ASSERT_NE(input, nullptr);
+  EXPECT_EQ(input->size(), 2u);
+  EXPECT_EQ(Str(*input, "reply"), "hi \xF0\x9F\x98\x80");
+  EXPECT_EQ(Str(*input, "choice"), "b");
+}
+
+TEST(MakeToastActivation, EmptyArgumentsAndInput) {
+  const EncodableMap map = MakeToastActivation(L"", {});
+  EXPECT_EQ(Str(map, "arguments"), "");
+  const auto* input =
+      std::get_if<EncodableMap>(&map.at(EncodableValue("userInput")));
+  ASSERT_NE(input, nullptr);
+  EXPECT_TRUE(input->empty());
+}
+
+TEST(MakeToastActivation, HasNoKindUnlessGiven) {
+  EXPECT_EQ(MakeToastActivation(L"a", {}).count(EncodableValue("kind")), 0u);
+  EXPECT_EQ(Str(MakeToastActivation(L"a", {}, "toast"), "kind"), "toast");
+}
+
+TEST(MakeToastActivation, DuplicateInputKeyKeepsLast) {
+  const EncodableMap map = MakeToastActivation(L"", {{L"k", L"1"}, {L"k", L"2"}});
+  const auto* input =
+      std::get_if<EncodableMap>(&map.at(EncodableValue("userInput")));
+  ASSERT_NE(input, nullptr);
+  EXPECT_EQ(Str(*input, "k"), "2");
+}
+
+TEST(ActivationKindName, MapsEveryKind) {
+  EXPECT_STREQ(ActivationKindName(ActivationKind::kLaunch), "launch");
+  EXPECT_STREQ(ActivationKindName(ActivationKind::kPush), "push");
+  EXPECT_STREQ(ActivationKindName(ActivationKind::kToast), "toast");
+}
+
+TEST(MakeActivation, LaunchAndUnknownHaveOnlyKind) {
+  const EncodableMap launch = MakeActivation("launch");
+  EXPECT_EQ(launch.size(), 1u);
+  EXPECT_EQ(Str(launch, "kind"), "launch");
+  EXPECT_EQ(Str(MakeActivation("unknown"), "kind"), "unknown");
+}
+
+TEST(MakePushActivation, KindAndPayload) {
+  const uint8_t data[] = {'h', 'i'};
+  const EncodableMap map = MakePushActivation(data, sizeof(data));
+  EXPECT_EQ(Str(map, "kind"), "push");
+  EXPECT_EQ(Bytes(map.at(EncodableValue("payload"))),
+            (std::vector<uint8_t>{'h', 'i'}));
+}
+
+TEST(MakePushActivation, EmptyPayload) {
+  const EncodableMap map = MakePushActivation(nullptr, 0);
+  EXPECT_TRUE(Bytes(map.at(EncodableValue("payload"))).empty());
 }
 
 }  // namespace test
