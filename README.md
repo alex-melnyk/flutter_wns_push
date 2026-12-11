@@ -174,6 +174,32 @@ The example shows `isSupported` and the bootstrap result, has a field for the re
 "Create channel" button (the URI can be copied), a "Show local test toast" button, and a log of
 raw messages and toast clicks.
 
+## Testing
+
+```powershell
+# Dart unit tests (method channel, platform interface, models)
+flutter test
+
+# Static analysis
+flutter analyze
+
+# Native C++ unit tests (argument validation, toast XML, main-thread dispatcher).
+# Building the example also builds the test runner.
+cd example
+flutter build windows --debug
+.uildwindowsdpluginslutter_wns_pushDebuglutter_wns_push_test.exe
+
+# Integration test on a real Windows machine
+flutter test integration_test -d windows
+```
+
+The integration test (`example/integration_test`) calls the real Windows App SDK: it
+needs Windows App Runtime 1.8 and internet access (WNS issues a channel URI for a dummy
+GUID, so no Entra app registration or secret is needed). It shows one local toast. It is
+not part of the CI workflow (`.github/workflows/ci.yml`) because the hosted runner may lack
+the Windows App Runtime 1.8; the CI runs analyze, the Dart tests, `dart pub publish
+--dry-run`, and builds the example and runs the native tests.
+
 ## Phase 2: wake a closed app
 
 Not built yet. In an unpackaged app, a raw push reaches the app only while it runs. To start a
