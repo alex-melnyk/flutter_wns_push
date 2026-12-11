@@ -1,0 +1,72 @@
+#ifndef FLUTTER_PLUGIN_FLUTTER_WNS_PUSH_PLUGIN_H_
+#define FLUTTER_PLUGIN_FLUTTER_WNS_PUSH_PLUGIN_H_
+
+#include <flutter/encodable_value.h>
+#include <flutter/event_channel.h>
+#include <flutter/method_channel.h>
+#include <flutter/plugin_registrar_windows.h>
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "main_thread_dispatcher.h"
+
+namespace flutter_wns_push {
+
+// Forwards events of one kind to a Dart EventChannel. Events that arrive
+// before Dart listens are kept and sent once a listener attaches, so a toast
+// click that started the app is not lost. Used on the platform thread only.
+class EventForwarder {
+ public:
+  void Attach(std::unique_ptr<flutter::EventSink<flutter::EncodableValue>> sink);
+  void Detach();
+  void Send(flutter::EncodableValue event);
+
+ private:
+  static constexpr size_t kMaxPending = 64;
+  std::unique_ptr<flutter::EventSink<flutter::EncodableValue>> sink_;
+  std::vector<flutter::EncodableValue> pending_;
+};
+
+class FlutterWnsPushPlugin : public flutter::Plugin {
+ public:
+  static void RegisterWithRegistrar(flutter::PluginRegistrarWindows* registrar);
+
+  FlutterWnsPushPlugin();
+  virtual ~FlutterWnsPushPlugin();
+
+  FlutterWnsPushPlugin(const FlutterWnsPushPlugin&) = delete;
+  FlutterWnsPushPlugin& operator=(const FlutterWnsPushPlugin&) = delete;
+
+  void HandleMethodCall(
+      const flutter::MethodCall<flutter::EncodableValue>& method_call,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+
+ private:
+  struct Impl;
+
+  void Initialize();
+  void CreateChannel(
+      const std::string& remote_id,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  void ShowToast(
+      const flutter::EncodableMap& args,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  flutter::EncodableMap Status() const;
+
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      method_channel_;
+  std::unique_ptr<flutter::EventChannel<flutter::EncodableValue>> raw_channel_;
+  std::unique_ptr<flutter::EventChannel<flutter::EncodableValue>>
+      toast_channel_;
+  std::shared_ptr<MainThreadDispatcher> dispatcher_;
+  std::unique_ptr<Impl> impl_;
+  EventForwarder raw_events_;
+  EventForwarder toast_events_;
+};
+
+}  // namespace flutter_wns_push
+
+#endif  // FLUTTER_PLUGIN_FLUTTER_WNS_PUSH_PLUGIN_H_

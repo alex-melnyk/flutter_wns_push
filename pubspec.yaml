@@ -1,0 +1,35 @@
+name: flutter_wns_push
+description: "Windows push notifications (WNS) for Flutter desktop apps: channel URI, raw pushes and toasts via the Windows App SDK, no MSIX needed."
+version: 0.1.0
+homepage: https://github.com/alex-melnyk/flutter_wns_push
+repository: https://github.com/alex-melnyk/flutter_wns_push
+issue_tracker: https://github.com/alex-melnyk/flutter_wns_push/issues
+topics:
+  - push-notifications
+  - notifications
+  - windows
+  - wns
+  - desktop
+
+platforms:
+  windows:
+
+environment:
+  sdk: ^3.8.0
+  flutter: ">=3.32.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  plugin_platform_interface: ^2.0.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  plugin:
+    platforms:
+      windows:
+        pluginClass: FlutterWnsPushPluginCApi
