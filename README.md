@@ -175,6 +175,26 @@ package identity, which is needed to wake a closed app on a push.
 
 See [Packaging and manifests](doc/packaging.md).
 
+## Releasing
+
+Releases are published to pub.dev by GitHub Actions
+([`publish.yml`](https://github.com/alex-melnyk/flutter_wns_push/blob/main/.github/workflows/publish.yml)),
+with OIDC and no stored secrets.
+
+One-time setup: publish the first version by hand (`dart pub publish`), then on the package's
+Admin page on pub.dev enable automated publishing from GitHub Actions for this repository with
+the tag pattern `v{{version}}`.
+
+For each release:
+
+1. Bump `version` in `pubspec.yaml` and add the entry to `CHANGELOG.md`.
+2. Commit to `main` and wait for the CI to pass.
+3. Tag and push: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+
+The workflow checks that the tag equals `v` plus the pubspec version, then runs
+`flutter pub publish --force`. It runs in the `pub.dev` environment, which only accepts tags
+that match `v*`.
+
 ## License
 
 MIT

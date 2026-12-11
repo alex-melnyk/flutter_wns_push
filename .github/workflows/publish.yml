@@ -1,0 +1,45 @@
+name: Publish to pub.dev
+
+# Runs when a version tag such as v0.1.0 is pushed. Publishing uses OIDC
+# (no stored secrets): enable automated publishing for this repository and the
+# tag pattern v{{version}} on the package's Admin page on pub.dev.
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    environment: pub.dev
+    permissions:
+      id-token: write # Required for authentication using OIDC
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      # Sets up the OIDC token that `dart pub publish` uses.
+      - uses: dart-lang/setup-dart@v1
+
+      # flutter-action's setup script needs unzip, which the Windows image lacks.
+      - name: Install unzip
+        run: choco install unzip -y --no-progress
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Check that the tag matches the pubspec version
+        shell: bash
+        run: |
+          version=$(grep -E '^version:' pubspec.yaml | head -n1 | sed -E 's/^version:[[:space:]]*//; s/[[:space:]]+$//')
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match pubspec version v$version" >&2
+            exit 1
+          fi
+
+      - name: Publish
+        run: flutter pub publish --force
