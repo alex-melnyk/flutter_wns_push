@@ -12,8 +12,29 @@ It has no dependency on other notification plugins.
 | | |
 |---|---|
 | Platform | Windows 10 1809+ / Windows 11, x64 and ARM64 |
-| Windows App SDK | 1.8 (NuGet `Microsoft.WindowsAppSDK.Foundation` 1.8.260803002) |
+| Windows App SDK | 1.8 (NuGet `Microsoft.WindowsAppSDK.Foundation` 1.8) |
 | Runtime needed on the user's PC | Windows App Runtime 1.8 |
+
+## Status and limitations
+
+- Verified on Windows 11: runtime bootstrap, channel creation, local toasts and toast clicks.
+- **Delivery from a real WNS sender has not been verified end to end yet.** Channel creation
+  succeeds for any GUID, so it does not prove that pushes arrive. The receive path is covered
+  by unit tests (native and Dart) with simulated events only.
+- Which ID `createChannel` needs (Entra Object ID or client ID) is not yet verified with this
+  package. Try the Object ID first. See [setup](doc/setup.md).
+- In an unpackaged app a raw push reaches the app **only while it runs**. Waking a closed app
+  needs package identity (see "Phase 2" below). This is not built yet.
+- The Entra app must be mapped to WNS by Microsoft before a server can send. See
+  [setup](doc/setup.md).
+
+## Documentation
+
+- [Setup](doc/setup.md): requirements, runtime install and shipping, Microsoft Entra app
+  registration, the WNS mapping request, the remote ID.
+- [Client integration](doc/client.md): API, renewal, logout, threading.
+- [Server side](doc/server.md): token, sending raw and toast pushes, response codes, privacy.
+- [Troubleshooting](doc/troubleshooting.md): symptoms, causes, fixes.
 
 ## Features
 
@@ -26,7 +47,18 @@ It has no dependency on other notification plugins.
 - `getInitialActivation()`: what started the process (launch, toast click, push).
 - `getStatus()`: diagnostics (bootstrap HRESULT, registration state, last error).
 
-## Usage
+## Quick start
+
+1. Install the Windows App Runtime 1.8 and create the Entra app registration
+   ([setup](doc/setup.md)).
+2. Add the dependency:
+
+   ```yaml
+   dependencies:
+     flutter_wns_push: ^0.1.0
+   ```
+
+3. Use it:
 
 ```dart
 import 'package:flutter_wns_push/flutter_wns_push.dart';
@@ -42,124 +74,17 @@ if (await FlutterWnsPush.isSupported()) {
 ```
 
 Errors come back as `PlatformException`. `createChannel` fails with code `channel_failed` and the
-HRESULT in `details['hresult']`.
+HRESULT in `details['hresult']`. More in [Client integration](doc/client.md).
 
-## Setup
-
-### Build machine
+## Build machine
 
 - Visual Studio 2022 with "Desktop development with C++" and a Windows 10/11 SDK
   (10.0.19041 or later). The plugin uses that SDK's `cppwinrt.exe`.
-- Internet access on the first build: CMake downloads
-  `Microsoft.WindowsAppSDK.Foundation` (about 6 MB) from nuget.org into the build folder.
-  For offline builds, extract the `.nupkg` (a zip) somewhere and pass
-  `-DWNS_WINAPPSDK_FOUNDATION_DIR=<folder>` to CMake (or set it in the app's
-  `windows/CMakeLists.txt` before `add_subdirectory` of the plugins).
+- Internet access on the first build: CMake downloads `Microsoft.WindowsAppSDK.Foundation`
+  from nuget.org. Offline builds: see [setup](doc/setup.md).
 
 The build copies `Microsoft.WindowsAppRuntime.Bootstrap.dll` next to the app's exe. Ship it with
 the app.
-
-### Unpackaged app requirements
-
-- **Windows App Runtime 1.8** must be installed on the user's PC. Install it with the app
-  (silent: `WindowsAppRuntimeInstall-x64.exe --quiet`, from
-  <https://learn.microsoft.com/windows/apps/windows-app-sdk/downloads>). The bootstrapper accepts
-  any installed 1.8 runtime. When it is missing, `isSupported()` returns `false` and
-  `getStatus().bootstrapResult` holds the HRESULT.
-- Do not run the app elevated: toast registration fails for elevated processes.
-- The plugin bootstraps the runtime when it is registered (at engine start). If the app already
-  calls `MddBootstrapInitialize2` itself for 1.8, that is fine.
-- The runner calls `CoInitializeEx(COINIT_APARTMENTTHREADED)` (the Flutter template does).
-- Toasts in an unpackaged app show the exe's display name and icon.
-  `AppNotificationManager.Register()` writes per-user registry entries for toast clicks.
-- While the app is closed, a raw push is not delivered (see phase 2).
-
-### Microsoft Entra app registration
-
-WNS for Windows App SDK apps is authorised through a Microsoft Entra ID (Azure AD) app
-registration, not Partner Center.
-
-1. Azure portal > **Microsoft Entra ID** > **App registrations** > **New registration**.
-   Any name; "Accounts in this organizational directory only"; no redirect URI.
-2. On the app's **Overview** page note:
-   - **Directory (tenant) ID**: the server's token endpoint uses it.
-   - **Application (client) ID**: the server's `client_id`.
-   - **Object ID**: of the app registration.
-3. **Certificates & secrets** > **New client secret**. Copy the **Value** (shown once). This is
-   the server's `client_secret`. Store it as a secret.
-4. Request WNS access for the app: the Windows App SDK push quickstart asks you to send the
-   tenant ID and the app's ID to Microsoft before WNS accepts
-   tokens of the registration (follow the request-access step there). See
-   <https://learn.microsoft.com/windows/apps/windows-app-sdk/notifications/push-notifications/push-quickstart>.
-
-**Which ID goes to `createChannel`?** The quickstart passes the Entra **Object ID** as the
-`remoteId`; other implementations pass the **Application (client) ID**. The plugin takes the GUID
-as a plain parameter. WNS returns a channel for any GUID (it is not checked at that point); the
-ID only matters when the server sends. So create a channel with each ID and send a test push to
-each URI: keep the ID whose URI accepts the push. The server always uses the **client ID** to get
-its token.
-
-## Server side: sending a notification
-
-### 1. Get an access token (client credentials)
-
-```http
-POST https://login.microsoftonline.com/<tenant-id>/oauth2/v2.0/token
-Content-Type: application/x-www-form-urlencoded
-
-grant_type=client_credentials
-&client_id=<client-id>
-&client_secret=<client-secret>
-&scope=https://wns.notify.windows.com/.default
-```
-
-The response JSON has `access_token` and `expires_in` (seconds). Cache the token until shortly
-before it expires.
-
-### 2. POST to the channel URI
-
-Raw notification (delivered to `onRawMessage`):
-
-```http
-POST <channel-uri>
-Authorization: Bearer <access_token>
-X-WNS-Type: wns/raw
-Content-Type: application/octet-stream
-
-{"any":"payload, up to 5 KB"}
-```
-
-Toast notification (shown by Windows; a click comes to `onToastActivated` with the `launch` value):
-
-```http
-POST <channel-uri>
-Authorization: Bearer <access_token>
-X-WNS-Type: wns/toast
-Content-Type: text/xml
-
-<toast launch="conversation=42"><visual><binding template="ToastGeneric">
-  <text>New message</text><text>Hello</text>
-</binding></visual></toast>
-```
-
-Response: `200` with `X-WNS-Status: received`. `401`/`403`: token or app registration problem.
-`404`/`410`: the channel is invalid or expired; the client must create a new one.
-`X-WNS-Error-Description` and `X-WNS-Debug-Trace` help with support cases.
-
-### Test sender script
-
-[`tool/send-wns.ps1`](tool/send-wns.ps1) does both steps. It reads the client secret from the
-`WNS_CLIENT_SECRET` environment variable, prints neither the secret nor the token, and refuses
-channel URIs whose host is not `*.notify.windows.com`.
-
-```powershell
-$env:WNS_CLIENT_SECRET = '<client secret value>'
-.\tool\send-wns.ps1 -TenantId <tenant-id> -ClientId <client-id> `
-    -ChannelUri '<channel uri>' -Type raw -Message '{"hello":"world"}'
-.\tool\send-wns.ps1 -TenantId <tenant-id> -ClientId <client-id> `
-    -ChannelUri '<channel uri>' -Type toast -Message 'Hello from WNS'
-Remove-Item Env:WNS_CLIENT_SECRET
-```
 
 ## Example app
 
@@ -177,17 +102,17 @@ raw messages and toast clicks.
 ## Testing
 
 ```powershell
-# Dart unit tests (method channel, platform interface, models)
+# Dart unit tests (method channel, platform interface, models, receive path)
 flutter test
 
 # Static analysis
 flutter analyze
 
-# Native C++ unit tests (argument validation, toast XML, main-thread dispatcher).
-# Building the example also builds the test runner.
+# Native C++ unit tests (argument validation, toast XML, payload and activation
+# mapping, main-thread dispatcher). Building the example also builds the test runner.
 cd example
 flutter build windows --debug
-.uildwindowsdpluginslutter_wns_pushDebuglutter_wns_push_test.exe
+.\build\windows\x64\plugins\flutter_wns_push\Debug\flutter_wns_push_test.exe
 
 # Integration test on a real Windows machine
 flutter test integration_test -d windows
@@ -200,7 +125,18 @@ not part of the CI workflow (`.github/workflows/ci.yml`) because the hosted runn
 the Windows App Runtime 1.8; the CI runs analyze, the Dart tests, `dart pub publish
 --dry-run`, and builds the example and runs the native tests.
 
-## Phase 2: wake a closed app
+## FAQ
+
+**Why not FCM on Windows?** FCM has no delivery path to Windows desktop apps that wakes the
+process or shows system toasts. WNS is the push service of Windows, and the Windows App SDK is
+its supported client API for desktop apps.
+
+**Do I need MSIX?** No. This plugin works in an unpackaged app. MSIX (or a sparse package) gives
+package identity, which is needed to wake a closed app on a push; that part is not built yet.
+
+**Can the client secret be in the app?** No. Keep it on your server.
+
+## Phase 2: wake a closed app (not built yet)
 
 Not built yet. In an unpackaged app, a raw push reaches the app only while it runs. To start a
 closed app on a push (and to have a stable app identity for toasts), the app needs package
@@ -230,7 +166,7 @@ identity and a COM activator:
    `ExtendedActivationKind.Push` return the payload from `getInitialActivation()` (already wired)
    and take a deferral while Dart handles it. With identity, the bootstrap call becomes a no-op
    (`OnPackageIdentity_NOOP` is already set).
-6. **Remote ID**: with identity the channel is tied to the package family; re-test which Entra ID
+6. **Mapping and remote ID**: with identity, WNS maps the app by its Package Family Name (ask Microsoft to map it, as in the mapping request in [setup](doc/setup.md)); re-test which Entra ID
    `createChannel` needs.
 
 ## License
