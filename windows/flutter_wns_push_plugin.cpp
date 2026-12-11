@@ -257,7 +257,6 @@ void FlutterWnsPushPlugin::Initialize() {
     }
   }
 
-==> windows/flutter_wns_push_plugin.cpp <==
   std::weak_ptr<MainThreadDispatcher> weak_dispatcher = dispatcher_;
 
   // 3. App notifications (toasts). The handler must be attached before
