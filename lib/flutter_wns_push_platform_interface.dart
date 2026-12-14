@@ -37,6 +37,11 @@ abstract class FlutterWnsPushPlatform extends PlatformInterface {
     String? xml,
   }) => throw UnimplementedError();
 
+  Future<bool> setToastIdentity({
+    required String displayName,
+    required String iconPath,
+  }) => throw UnimplementedError();
+
   Stream<String> get onRawMessage => throw UnimplementedError();
 
   Stream<WnsToastActivation> get onToastActivatedDetails =>

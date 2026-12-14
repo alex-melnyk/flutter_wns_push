@@ -70,6 +70,17 @@ class MethodChannelFlutterWnsPush extends FlutterWnsPushPlatform {
   });
 
   @override
+  Future<bool> setToastIdentity({
+    required String displayName,
+    required String iconPath,
+  }) async =>
+      await methodChannel.invokeMethod<bool>('setToastIdentity', {
+        'displayName': displayName,
+        'iconPath': iconPath,
+      }) ??
+      false;
+
+  @override
   Stream<String> get onRawMessage => _raw ??= rawEventChannel
       .receiveBroadcastStream()
       .map((event) => decodePayload(event as Uint8List));

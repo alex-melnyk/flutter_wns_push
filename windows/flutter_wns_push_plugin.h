@@ -54,6 +54,9 @@ class FlutterWnsPushPlugin : public flutter::Plugin {
   void ShowToast(
       const flutter::EncodableMap& args,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  void SetToastIdentity(
+      const flutter::EncodableMap& args,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
   flutter::EncodableMap Status() const;
 
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>

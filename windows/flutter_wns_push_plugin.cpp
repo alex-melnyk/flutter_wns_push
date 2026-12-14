@@ -118,6 +118,9 @@ struct FlutterWnsPushPlugin::Impl {
   bool push_supported = false;
   bool push_registered = false;
   bool toast_registered = false;
+  // Display name set by setToastIdentity, empty while the default identity
+  // (from the exe) is registered.
+  std::string toast_display_name;
   std::string last_error;
 
   winrt::event_token push_token{};
@@ -348,6 +351,8 @@ EncodableMap FlutterWnsPushPlugin::Status() const {
       {EncodableValue("pushSupported"), EncodableValue(s.push_supported)},
       {EncodableValue("pushRegistered"), EncodableValue(s.push_registered)},
       {EncodableValue("toastRegistered"), EncodableValue(s.toast_registered)},
+      {EncodableValue("toastDisplayName"),
+       EncodableValue(s.toast_display_name)},
       {EncodableValue("hasChannel"), EncodableValue(s.channel != nullptr)},
       {EncodableValue("lastError"), EncodableValue(s.last_error)},
   };
@@ -393,6 +398,8 @@ void FlutterWnsPushPlugin::HandleMethodCall(
       return;
     }
     ShowToast(*args, std::move(result));
+  } else if (method == "setToastIdentity") {
+    SetToastIdentity(args ? *args : EncodableMap{}, std::move(result));
   } else {
     result->NotImplemented();
   }
@@ -506,6 +513,83 @@ void FlutterWnsPushPlugin::ShowToast(
     result->Success();
   } catch (const winrt::hresult_error& e) {
     result->Error("toast_failed", ErrorText(e));
+  }
+}
+
+void FlutterWnsPushPlugin::SetToastIdentity(
+    const EncodableMap& args,
+    std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+  Impl& s = *impl_;
+  if (!s.bootstrapped) {
+    result->Error("unsupported",
+                  "Windows App Runtime is not available: " + s.last_error);
+    return;
+  }
+  // A packaged app takes its toast name and icon from the package manifest,
+  // and Register(displayName, iconUri) throws for it: nothing to do.
+  if (s.packaged) {
+    result->Success(EncodableValue(false));
+    return;
+  }
+
+  const std::string* display_name = GetString(args, "displayName");
+  const std::string* icon_utf8 = GetString(args, "iconPath");
+  std::wstring icon_path;
+  const std::string problem = ValidateToastIdentity(
+      display_name ? *display_name : std::string(),
+      icon_utf8 ? *icon_utf8 : std::string(), &icon_path);
+  if (!problem.empty()) {
+    s.RecordError("setToastIdentity", problem);
+    result->Error("bad_args", problem);
+    return;
+  }
+
+  try {
+    if (!appnot::AppNotificationManager::IsSupported()) {
+      // Register() does nothing in an elevated process.
+      const std::string message =
+          "App notifications are not supported in this process (elevated)";
+      s.RecordError("setToastIdentity", message);
+      result->Error("unsupported", message);
+      return;
+    }
+  } catch (const winrt::hresult_error& e) {
+    s.RecordError("AppNotificationManager.IsSupported", ErrorText(e));
+    result->Error("unsupported", ErrorText(e));
+    return;
+  }
+
+  auto manager = appnot::AppNotificationManager::Default();
+  try {
+    // Register() a second time throws: drop the registration made at startup
+    // (or by an earlier call) first. The NotificationInvoked handler stays
+    // attached, so toast clicks still reach this process.
+    if (s.toast_registered) {
+      manager.Unregister();
+      s.toast_registered = false;
+    }
+    // The SDK reads the icon from Uri.RawUri as a file path, so the Uri is
+    // built from the plain path, not from a file:/// URI.
+    manager.Register(winrt::to_hstring(*display_name),
+                     wf::Uri(winrt::hstring(icon_path)));
+    s.toast_registered = true;
+    s.toast_display_name = *display_name;
+    result->Success(EncodableValue(true));
+  } catch (const winrt::hresult_error& e) {
+    std::string message = ErrorText(e);
+    if (!s.toast_registered) {
+      // Keep toasts working with the default identity.
+      try {
+        manager.Register();
+        s.toast_registered = true;
+        s.toast_display_name.clear();
+      } catch (const winrt::hresult_error& restore) {
+        message += "; default Register() also failed: " + ErrorText(restore);
+      }
+    }
+    s.RecordError("AppNotificationManager.Register(displayName, iconUri)",
+                  message);
+    result->Error("toast_identity_failed", message);
   }
 }
 

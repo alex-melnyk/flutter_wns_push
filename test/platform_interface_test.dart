@@ -11,6 +11,17 @@ class _ValidFake extends FlutterWnsPushPlatform {
   Future<WnsChannel> createChannel(String remoteId) async =>
       WnsChannel(uri: 'fake:$remoteId', expiresAt: DateTime.utc(2100));
 
+  final identities = <(String, String)>[];
+
+  @override
+  Future<bool> setToastIdentity({
+    required String displayName,
+    required String iconPath,
+  }) async {
+    identities.add((displayName, iconPath));
+    return true;
+  }
+
   @override
   Stream<String> get onRawMessage => Stream.value('raw');
 
@@ -61,6 +72,10 @@ void main() {
     expect(base.unregister, throwsUnimplementedError);
     expect(base.getInitialActivation, throwsUnimplementedError);
     expect(base.showToast, throwsUnimplementedError);
+    expect(
+      () => base.setToastIdentity(displayName: 'a', iconPath: 'b'),
+      throwsUnimplementedError,
+    );
     expect(() => base.onRawMessage, throwsUnimplementedError);
     expect(() => base.onToastActivatedDetails, throwsUnimplementedError);
   });
@@ -76,5 +91,18 @@ void main() {
       (await FlutterWnsPush.onToastActivatedDetails.first).arguments,
       'toast',
     );
+  });
+
+  test('FlutterWnsPush.setToastIdentity delegates to the instance', () async {
+    final fake = _ValidFake();
+    FlutterWnsPushPlatform.instance = fake;
+    expect(
+      await FlutterWnsPush.setToastIdentity(
+        displayName: 'Name',
+        iconPath: r'C:\icon.png',
+      ),
+      isTrue,
+    );
+    expect(fake.identities, [('Name', r'C:\icon.png')]);
   });
 }

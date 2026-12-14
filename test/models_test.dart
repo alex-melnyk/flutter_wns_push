@@ -164,6 +164,7 @@ void main() {
         'pushSupported': true,
         'pushRegistered': false,
         'toastRegistered': true,
+        'toastDisplayName': 'My App',
         'lastError': 'boom',
       });
       expect(s.windowsAppSdk, '1.8.0');
@@ -172,6 +173,7 @@ void main() {
       expect(s.pushSupported, isTrue);
       expect(s.pushRegistered, isFalse);
       expect(s.toastRegistered, isTrue);
+      expect(s.toastDisplayName, 'My App');
       expect(s.lastError, 'boom');
     });
 
@@ -203,6 +205,7 @@ void main() {
       expect(s.pushSupported, isFalse);
       expect(s.pushRegistered, isFalse);
       expect(s.toastRegistered, isFalse);
+      expect(s.toastDisplayName, '');
       expect(s.lastError, '');
     });
 

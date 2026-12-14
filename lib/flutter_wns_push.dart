@@ -53,6 +53,33 @@ class FlutterWnsPush {
     xml: xml,
   );
 
+  /// Sets the app name and icon that Windows shows on this app's toasts, for
+  /// an unpackaged app.
+  ///
+  /// By default an unpackaged app's toasts show a name and icon that Windows
+  /// takes from the exe (or from a Start menu shortcut to it). Call this early,
+  /// on every start, before the app shows a toast or receives a toast push:
+  /// the plugin registers the default identity when it loads, and this call
+  /// replaces it for this run only.
+  ///
+  /// [displayName] must not be empty. [iconPath] must be the absolute path of
+  /// an existing `.png`, `.ico`, `.jpg` or `.bmp` file that stays in place
+  /// while the app is installed, for example a file next to the exe.
+  ///
+  /// Returns `true` when the identity was applied, and `false` in a packaged
+  /// app (MSIX or sparse package), where the name and icon come from the
+  /// package manifest and this call does nothing. Throws a
+  /// `PlatformException` with code `bad_args` for invalid arguments,
+  /// `unsupported` when the Windows App Runtime is not available or the
+  /// process runs elevated, and `toast_identity_failed` when Windows refuses
+  /// the registration (the default identity is then registered again). The
+  /// error is also kept in [WnsStatus.lastError].
+  static Future<bool> setToastIdentity({
+    required String displayName,
+    required String iconPath,
+  }) =>
+      _platform.setToastIdentity(displayName: displayName, iconPath: iconPath);
+
   /// Raw (`wns/raw`) payloads received while the app runs, decoded as UTF-8.
   static Stream<String> get onRawMessage => _platform.onRawMessage;
 
