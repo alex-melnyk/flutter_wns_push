@@ -544,7 +544,7 @@ TEST(ValidateToastTag, AcceptsAndConverts) {
   const std::string value = "chat-42 \xC3\xA9";
   std::wstring out;
   EXPECT_EQ(ValidateToastTag(&value, "tag", true, &out), "");
-  EXPECT_EQ(out, L"chat-42 é");
+  EXPECT_EQ(out, L"chat-42 \u00E9");
 }
 
 TEST(ValidateToastTag, RejectsEmpty) {
