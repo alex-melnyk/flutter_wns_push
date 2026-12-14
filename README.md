@@ -49,18 +49,18 @@ Details: [Packaging and manifests](doc/packaging.md).
 
 ## Status and limitations
 
-- Verified live on Windows 11 (unpackaged app, Windows App SDK 1.8): runtime bootstrap, channel
-  creation, showing local toasts, and **raw push delivery end to end** from a real WNS sender
-  to `onRawMessage`. A toast push was accepted by WNS (HTTP 200, `received`).
-- Not verified live: showing and clicking a toast that came from a WNS push (local toasts and
-  click mapping are covered by unit tests), the packaged (MSIX) mode, and waking a closed app.
-  The packaged mode (manifest, activators) follows Microsoft's documentation and is packed in
-  CI.
+- Verified live on Windows 11 (unpackaged app, Windows App SDK 1.8) with a real WNS sender:
+  runtime bootstrap, channel creation, **raw push delivery** to `onRawMessage`, a **toast push**
+  shown as a banner, a toast click while the app runs (`onToastActivated`), a toast click that
+  **starts the closed app** (`getInitialActivation`), and the toast name set by
+  `setToastIdentity`.
+- Not verified live: the packaged (MSIX) mode. It follows Microsoft's documentation and is
+  packed in CI.
 - The remote ID for `createChannel` is the Application (client) ID. The Object ID on the app
   registration's Overview page gives 403. See [setup](doc/setup.md).
-- `setToastIdentity` is covered by unit tests and CI builds, but not verified live yet.
-- In an unpackaged app a raw push reaches the app **only while it runs**. Waking a closed app
-  needs package identity ([packaging](doc/packaging.md)).
+- In an unpackaged app a raw push reaches the app **only while it runs**. A toast click starts
+  a closed app; waking it with a raw push needs package identity
+  ([packaging](doc/packaging.md)).
 
 ## Documentation
 
