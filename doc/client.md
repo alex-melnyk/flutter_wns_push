@@ -50,7 +50,7 @@ Object ID on the registration's Overview page gives 403.
 | `showToast(...)` | Shows a local toast from `title`, `body` and `arguments`, or from full toast `xml`. |
 | `setToastIdentity(displayName:, iconPath:)` | Unpackaged apps only: sets the app name and icon shown on toasts. Returns `true` when applied, `false` in a packaged app (no-op). See [below](#toast-name-and-icon-unpackaged-apps). |
 | `getInitialActivation()` | What started the process: `launch`, `push` (with `payload`), `toast` (with `toast`), or `unknown`. |
-| `unregister()` | Closes the channel and unregisters the process. |
+| `unregister()` | Closes the current channel (WNS stops accepting pushes for its URI). The app stays registered for push, so `createChannel` works again in the same process. |
 
 Errors come back as `PlatformException`. Error events on the streams are delivered as stream
 errors; add `onError` or `handleError` to the listeners so that they do not go uncaught.
@@ -119,6 +119,18 @@ same app. So:
 
 Call `unregister()` when the user logs out, and tell your server to delete the stored channel
 URI for that user. Otherwise the next user on the PC can see toasts that belong to the first.
+
+`unregister()` closes the current channel: WNS stops accepting pushes for its URI. It does not
+undo the process-level push registration that the plugin made at startup, so `onRawMessage`
+stays attached and the next sign-in in the same process can call `createChannel` again and
+gets a new URI. Send that URI to the server for the new user.
+
+The server must still delete the old URI itself: closing the channel on the PC does not tell
+the server, and a push to a closed channel fails with 404 or 410.
+
+Before 0.2.2, `unregister()` also called `PushNotificationManager.Unregister()`, and
+`createChannel` after it failed in the same process with `0x800704DA` ("The service is already
+registered").
 
 ## Threading
 

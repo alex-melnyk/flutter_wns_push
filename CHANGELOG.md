@@ -1,3 +1,12 @@
+## 0.2.2
+
+* Fix: `createChannel` after `unregister()` in the same process failed with `0x800704DA`
+  ("The service is already registered"). `unregister()` now only closes the channel and keeps
+  the push registration made at startup, so the raw push handler stays attached and
+  `createChannel` works again (for example after sign-out and the next sign-in). If
+  `Register()` still reports "already registered", `createChannel` goes on with the existing
+  registration. The server must still delete the old channel URI.
+
 ## 0.2.1
 
 * Docs: toast pushes, toast clicks (app running and app closed) and `setToastIdentity` are
