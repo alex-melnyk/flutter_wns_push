@@ -303,7 +303,7 @@ void FlutterWnsPushPlugin::Initialize() {
     if (!appnot::AppNotificationManager::IsSupported()) {
       throw winrt::hresult_error(
           E_ACCESSDENIED,
-          L"App notifications are not supported in this process (elevated)");
+          L"App notifications are not supported in this process (for example, elevated)");
     }
     // The AppNotificationManager reads the AppUserModelID once, when the
     // first Default() below creates it.
@@ -634,7 +634,7 @@ void FlutterWnsPushPlugin::SetToastIdentity(
     if (!appnot::AppNotificationManager::IsSupported()) {
       // Register() does nothing in an elevated process.
       const std::string message =
-          "App notifications are not supported in this process (elevated)";
+          "App notifications are not supported in this process (for example, elevated)";
       s.RecordError("setToastIdentity", message);
       result->Error("unsupported", message);
       return;
@@ -732,7 +732,7 @@ void FlutterWnsPushPlugin::RemoveToasts(
     if (!appnot::AppNotificationManager::IsSupported()) {
       // The Remove*Async calls do nothing in an elevated process.
       const std::string message =
-          "App notifications are not supported in this process (elevated)";
+          "App notifications are not supported in this process (for example, elevated)";
       s.RecordError(method, message);
       result->Error("unsupported", message);
       return;
