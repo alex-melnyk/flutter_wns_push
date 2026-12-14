@@ -62,12 +62,31 @@ class MethodChannelFlutterWnsPush extends FlutterWnsPushPlatform {
     String? body,
     String? arguments,
     String? xml,
+    String? tag,
+    String? group,
   }) => methodChannel.invokeMethod<void>('showToast', {
     'title': ?title,
     'body': ?body,
     'arguments': ?arguments,
     'xml': ?xml,
+    'tag': ?tag,
+    'group': ?group,
   });
+
+  @override
+  Future<void> removeToast({required String tag, String? group}) =>
+      methodChannel.invokeMethod<void>('removeToast', {
+        'tag': tag,
+        'group': ?group,
+      });
+
+  @override
+  Future<void> removeToastGroup(String group) =>
+      methodChannel.invokeMethod<void>('removeToastGroup', {'group': group});
+
+  @override
+  Future<void> removeAllToasts() =>
+      methodChannel.invokeMethod<void>('removeAllToasts');
 
   @override
   Future<bool> setToastIdentity({

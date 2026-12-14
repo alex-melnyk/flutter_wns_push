@@ -46,17 +46,49 @@ class FlutterWnsPush {
   /// Shows a local toast. Pass [xml] for a full toast payload, or
   /// [title]/[body]; [arguments] comes back in [onToastActivated] when the
   /// user clicks it.
+  ///
+  /// [tag] and [group] name the toast so that it can be replaced or removed
+  /// later ([removeToast], [removeToastGroup]). A new toast with the same tag
+  /// and group as one already shown replaces it. Each is optional, but must
+  /// not be empty when given and must be at most 64 UTF-16 code units
+  /// (`String.length`); otherwise the call throws a `PlatformException` with
+  /// code `bad_args`.
   static Future<void> showToast({
     String? title,
     String? body,
     String? arguments,
     String? xml,
+    String? tag,
+    String? group,
   }) => _platform.showToast(
     title: title,
     body: body,
     arguments: arguments,
     xml: xml,
+    tag: tag,
+    group: group,
   );
+
+  /// Removes this app's toasts with [tag] from the notification center (and
+  /// from the screen). With [group], only the toast with that tag in that
+  /// group; without it, toasts with that tag in any group.
+  ///
+  /// Completes normally when no toast matches. Throws a `PlatformException`
+  /// with code `bad_args` when [tag] or [group] is empty or longer than 64
+  /// UTF-16 code units, `unsupported` when the Windows App Runtime is not
+  /// available or the process runs elevated, and `toast_remove_failed` when
+  /// Windows refuses (the HRESULT is in `details['hresult']`). The error is
+  /// also kept in [WnsStatus.lastError].
+  static Future<void> removeToast({required String tag, String? group}) =>
+      _platform.removeToast(tag: tag, group: group);
+
+  /// Removes this app's toasts in [group]. Errors as for [removeToast].
+  static Future<void> removeToastGroup(String group) =>
+      _platform.removeToastGroup(group);
+
+  /// Removes all of this app's toasts, for example when the user signs out.
+  /// Errors as for [removeToast] (no `bad_args`).
+  static Future<void> removeAllToasts() => _platform.removeAllToasts();
 
   /// Sets the app name and icon that Windows shows on this app's toasts, for
   /// an unpackaged app.

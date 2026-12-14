@@ -35,7 +35,16 @@ abstract class FlutterWnsPushPlatform extends PlatformInterface {
     String? body,
     String? arguments,
     String? xml,
+    String? tag,
+    String? group,
   }) => throw UnimplementedError();
+
+  Future<void> removeToast({required String tag, String? group}) =>
+      throw UnimplementedError();
+
+  Future<void> removeToastGroup(String group) => throw UnimplementedError();
+
+  Future<void> removeAllToasts() => throw UnimplementedError();
 
   Future<bool> setToastIdentity({
     required String displayName,

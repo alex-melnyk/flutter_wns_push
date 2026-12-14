@@ -22,6 +22,29 @@ class _ValidFake extends FlutterWnsPushPlatform {
     return true;
   }
 
+  final toastCalls = <String>[];
+
+  @override
+  Future<void> showToast({
+    String? title,
+    String? body,
+    String? arguments,
+    String? xml,
+    String? tag,
+    String? group,
+  }) async => toastCalls.add('show $title $tag $group');
+
+  @override
+  Future<void> removeToast({required String tag, String? group}) async =>
+      toastCalls.add('remove $tag $group');
+
+  @override
+  Future<void> removeToastGroup(String group) async =>
+      toastCalls.add('removeGroup $group');
+
+  @override
+  Future<void> removeAllToasts() async => toastCalls.add('removeAll');
+
   @override
   Stream<String> get onRawMessage => Stream.value('raw');
 
@@ -72,6 +95,9 @@ void main() {
     expect(base.unregister, throwsUnimplementedError);
     expect(base.getInitialActivation, throwsUnimplementedError);
     expect(base.showToast, throwsUnimplementedError);
+    expect(() => base.removeToast(tag: 't'), throwsUnimplementedError);
+    expect(() => base.removeToastGroup('g'), throwsUnimplementedError);
+    expect(base.removeAllToasts, throwsUnimplementedError);
     expect(
       () => base.setToastIdentity(displayName: 'a', iconPath: 'b'),
       throwsUnimplementedError,
@@ -104,5 +130,24 @@ void main() {
       isTrue,
     );
     expect(fake.identities, [('Name', r'C:\icon.png')]);
+  });
+
+  test('FlutterWnsPush toast tag and remove calls delegate', () async {
+    final fake = _ValidFake();
+    FlutterWnsPushPlatform.instance = fake;
+    await FlutterWnsPush.showToast(title: 'T', tag: 'a', group: 'g');
+    await FlutterWnsPush.showToast(title: 'U');
+    await FlutterWnsPush.removeToast(tag: 'a', group: 'g');
+    await FlutterWnsPush.removeToast(tag: 'b');
+    await FlutterWnsPush.removeToastGroup('g');
+    await FlutterWnsPush.removeAllToasts();
+    expect(fake.toastCalls, [
+      'show T a g',
+      'show U null null',
+      'remove a g',
+      'remove b null',
+      'removeGroup g',
+      'removeAll',
+    ]);
   });
 }

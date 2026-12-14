@@ -65,6 +65,19 @@ std::string ValidateToastIdentity(const std::string& display_name,
                                   const std::string& icon_path_utf8,
                                   std::wstring* icon_path);
 
+// Longest toast tag or group, in UTF-16 code units, that Windows accepts
+// (Windows 10 version 1703 and later).
+constexpr size_t kMaxToastTagLength = 64;
+
+// Checks a toast tag or group sent from Dart. `value` is nullptr when the key
+// is missing, which is valid only when `required` is false (then `out` is left
+// unchanged). Returns an empty string when valid and stores the UTF-16 text in
+// `out`; otherwise returns why it is not valid: missing, empty, not valid UTF-8
+// or longer than kMaxToastTagLength. `name` ("tag" or "group") is used in the
+// message.
+std::string ValidateToastTag(const std::string* value, const char* name,
+                             bool required, std::wstring* out);
+
 // Push payload bytes as sent to Dart (a Uint8List): the bytes unchanged, with
 // no encoding assumed. Dart decodes them as UTF-8.
 flutter::EncodableValue PayloadToValue(const uint8_t* data, size_t size);

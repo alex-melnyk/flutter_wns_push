@@ -135,6 +135,33 @@ class _HomePageState extends State<HomePage> {
     _add('toast shown (arguments action=test&id=$stamp)');
   });
 
+  // A tagged toast: showing it again replaces the one on screen, and it can be
+  // removed by its tag and group.
+  static const _demoTag = 'demo';
+  static const _demoGroup = 'example';
+
+  Future<void> _showTaggedToast() => _run('showToast (tagged)', () async {
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    await FlutterWnsPush.showToast(
+      title: 'Tagged test toast',
+      body: 'Shown at $stamp. Showing it again replaces this one.',
+      arguments: 'action=tagged&id=$stamp',
+      tag: _demoTag,
+      group: _demoGroup,
+    );
+    _add('tagged toast shown (tag $_demoTag, group $_demoGroup)');
+  });
+
+  Future<void> _removeTaggedToast() => _run('removeToast', () async {
+    await FlutterWnsPush.removeToast(tag: _demoTag, group: _demoGroup);
+    _add('removed toast (tag $_demoTag, group $_demoGroup)');
+  });
+
+  Future<void> _removeAllToasts() => _run('removeAllToasts', () async {
+    await FlutterWnsPush.removeAllToasts();
+    _add('removed all toasts');
+  });
+
   @override
   void dispose() {
     for (final s in _subscriptions) {
@@ -165,8 +192,7 @@ class _HomePageState extends State<HomePage> {
               controller: _remoteId,
               decoration: const InputDecoration(
                 labelText: 'Remote ID (Entra app GUID)',
-                helperText:
-                    'Use the Application (client) ID.',
+                helperText: 'Use the Application (client) ID.',
                 border: OutlineInputBorder(),
               ),
             ),
@@ -189,6 +215,21 @@ class _HomePageState extends State<HomePage> {
                   key: const ValueKey('showToast'),
                   onPressed: _busy ? null : _showToast,
                   child: const Text('Show local test toast'),
+                ),
+                OutlinedButton(
+                  key: const ValueKey('showTaggedToast'),
+                  onPressed: _busy ? null : _showTaggedToast,
+                  child: const Text('Show tagged toast'),
+                ),
+                OutlinedButton(
+                  key: const ValueKey('removeTaggedToast'),
+                  onPressed: _busy ? null : _removeTaggedToast,
+                  child: const Text('Remove tagged toast'),
+                ),
+                OutlinedButton(
+                  key: const ValueKey('removeAllToasts'),
+                  onPressed: _busy ? null : _removeAllToasts,
+                  child: const Text('Remove all toasts'),
                 ),
                 OutlinedButton(
                   key: const ValueKey('setToastIdentity'),
