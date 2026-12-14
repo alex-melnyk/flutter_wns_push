@@ -1,3 +1,13 @@
+## 0.1.1
+
+* Fix: the docs and `tool/send-wns.ps1` used the wrong token scope. Use
+  `https://wns.windows.com/.default`. `AADSTS500011` means the wrong scope.
+* Fix: the remote ID for `createChannel` is the Application (client) ID. The Object ID on the
+  app registration's Overview page gives 403.
+* No mapping request to Microsoft is needed when the same Entra app requests the channel and
+  sends the push. The request instructions are removed.
+* Raw push delivery is verified live, end to end, in unpackaged mode.
+
 ## 0.1.0
 
 * First release.
