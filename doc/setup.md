@@ -1,7 +1,7 @@
 # Setup
 
 Everything you need before the first push can arrive: requirements, the Microsoft
-Entra app registration, the WNS mapping request, and the remote ID.
+Entra app registration and the remote ID.
 
 ## 1. Requirements
 
@@ -67,11 +67,13 @@ registration, not through Partner Center.
    **New registration**.
 2. Enter any name. For **Supported account types** choose **Accounts in this organizational
    directory only** (single tenant). Leave **Redirect URI** empty. Select **Register**.
-3. On the app's **Overview** page, copy three values:
+3. On the app's **Overview** page, copy two values:
    - **Application (client) ID**: the server's `client_id`.
    - **Directory (tenant) ID**: part of the server's token URL.
-   - **Object ID**: the registration's object ID. It sits on the same page; it is not the
-     Object ID of the "Managed application in local directory" under Enterprise applications.
+
+   Do not use the **Object ID** from this page as the remote ID. WNS answers 403 for it (see
+   section 3).
+
 4. Open **Certificates & secrets**, then **New client secret**. Pick a lifetime and select
    **Add**. Copy the **Value** right away: it is shown once.
    - Copy the **Value**, not the **Secret ID**. Using the Secret ID gives `AADSTS7000215`.
@@ -80,63 +82,24 @@ registration, not through Partner Center.
    - Secrets expire. Put the expiry date in your calendar. To rotate: create a second secret,
      deploy it to the server, check that sends still work, then delete the old one.
 
-## 3. The WNS mapping request
+## 3. Which remote ID to pass to `createChannel`
 
-Creating the registration is not enough. WNS must also map your tenant and app to the push
-service. Until Microsoft does that, the token request for the WNS scope fails:
+`createChannel(remoteId)` takes a GUID. Use the **Application (client) ID** of the Entra app
+registration. This was tested live: WNS accepts a push for the channel and the app receives it.
 
-```
-AADSTS500011: The resource principal named https://wns.notify.windows.com was not found in the
-tenant '<tenant-id>'.
-```
+- **Works:** the Application (client) ID.
+- **Also works:** the Object ID of the app's **Enterprise application** (the service principal).
+  It is the `oid` claim of the token the server gets.
+- **Does not work:** the **Object ID** shown on the **App registration Overview** page. WNS
+  answers 403 Forbidden when you send to a channel made with it.
 
-Important: **channel creation succeeds with any GUID**, so a working `createChannel` does not
-prove that the setup is complete. Only a token request and a real send do.
+Use the same Entra app registration to create the channel and to get the server's token. No
+request to Microsoft is needed in that case. Per Microsoft this also holds for packaged (MSIX)
+apps; that was not tested live in packaged mode.
 
-The fix is a mapping request to the Windows App SDK push team. Send an email to
-`Win_App_SDK_Push@microsoft.com` with the subject
-`Windows App SDK Push Notifications Mapping Request` and the tenant ID, the client ID and the
-object ID. The answer can take days, so ask early. Template:
-
-```
-To: Win_App_SDK_Push@microsoft.com
-Subject: Windows App SDK Push Notifications Mapping Request
-
-Hello,
-
-Please enable Windows App SDK push notifications (WNS) for this app registration.
-
-Tenant ID (Directory ID):   <tenant-id>
-Application (client) ID:    <client-id>
-Object ID:                  <object-id>
-Supported account types:    Single tenant
-App name:                   <display name>
-
-When requesting a token for https://wns.notify.windows.com/.default we get
-AADSTS500011 (resource principal not found in the tenant).
-
-Thank you,
-<name>, <organization>
-```
-
-Notes:
-
-- A registration whose account type is **Personal Microsoft accounts** (this is often what a
-  Microsoft Store listing creates automatically) may not be usable for this. If that is your
-  only registration, say so in the email and ask Microsoft what to do; a new single-tenant
-  registration is the usual route.
-- After Microsoft confirms, request a token again (see [server](server.md)). A token
-  response with `access_token` means the mapping works.
-
-## 4. Which remote ID to pass to `createChannel`
-
-`createChannel(remoteId)` takes a GUID. Microsoft's push quickstart uses the Entra **Object ID**
-there; other libraries use the **Application (client) ID**.
-
-**This is not yet verified with this package.** Try the **Object ID** first. WNS returns a
-channel for any GUID, so the choice only shows when the server sends: create a channel with a
-candidate ID, send a test push to its URI, and keep the ID whose URI accepts the push. The
-server always uses the **client ID** to get its token.
+Channel creation succeeds with any GUID, so a working `createChannel` does not prove that the
+setup is complete. Only a real send does: create a channel, send a test push to its URI, and
+check that WNS answers 200 with `X-WNS-Status: received`.
 
 In a **packaged** app the remote ID is also the class id of the push activator in the manifest
 ([packaging](packaging.md)); use the same GUID in both places.

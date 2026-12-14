@@ -14,7 +14,7 @@ works for both MSIX and unpackaged apps with the same Dart API.
 
 - Your own **Microsoft Entra app registration** and client secret:
   [setup, section 2](doc/setup.md).
-- The **WNS mapping request** to Microsoft, once per app registration:
+- The **remote ID** for `createChannel`: the Application (client) ID of that registration,
   [setup, section 3](doc/setup.md).
 - **Windows App Runtime 1.8** on your users' PCs, or the MSIX framework dependency:
   [setup, section 1](doc/setup.md) and [packaging](doc/packaging.md).
@@ -40,7 +40,7 @@ same in both modes.
 | Raw push while the app runs | Yes | Yes | Yes |
 | Raw push starts a closed app | No | Yes (COM activator in the manifest) | Yes (COM activator in the manifest) |
 | Toast click starts a closed app | Yes, handled by the runtime | Yes (activator in the manifest) | Yes (activator in the manifest) |
-| WNS mapping by | Entra app (tenant, client and object ID) | Package Family Name, with the Entra app | Package Family Name, with the Entra app |
+| Remote ID | Application (client) ID of the Entra app | Application (client) ID of the Entra app | Application (client) ID of the Entra app |
 | Installer | Any (MSI, Inno Setup, zip) | MSIX, App Installer, Store | MSI plus a registration step |
 | Extra setup | Ship the bootstrapper DLL and the runtime installer | Manifest entries | Manifest entries and the package registration |
 
@@ -48,24 +48,22 @@ Details: [Packaging and manifests](doc/packaging.md).
 
 ## Status and limitations
 
-- Verified on Windows 11: runtime bootstrap (unpackaged), channel creation and showing local
-  toasts. Toast clicks are covered by unit tests only.
-- **Delivery from a real WNS sender has not been verified end to end yet**, in either mode.
-  Channel creation succeeds for any GUID, so it does not prove that pushes arrive. The receive
-  path is covered by unit tests (native and Dart) with simulated events only.
-- The packaged mode (manifest, activators) follows Microsoft's documentation and is packed in CI,
-  but a packaged run with a real push has not been verified yet.
-- Which ID `createChannel` needs (Entra Object ID or client ID) is not yet verified with this
-  package. Try the Object ID first. See [setup](doc/setup.md).
+- Verified live on Windows 11 (unpackaged app, Windows App SDK 1.8): runtime bootstrap, channel
+  creation, showing local toasts, and **raw push delivery end to end** from a real WNS sender
+  to `onRawMessage`. A toast push was accepted by WNS (HTTP 200, `received`).
+- Not verified live: showing and clicking a toast that came from a WNS push (local toasts and
+  click mapping are covered by unit tests), the packaged (MSIX) mode, and waking a closed app.
+  The packaged mode (manifest, activators) follows Microsoft's documentation and is packed in
+  CI.
+- The remote ID for `createChannel` is the Application (client) ID. The Object ID on the app
+  registration's Overview page gives 403. See [setup](doc/setup.md).
 - In an unpackaged app a raw push reaches the app **only while it runs**. Waking a closed app
   needs package identity ([packaging](doc/packaging.md)).
-- The Entra app must be mapped to WNS by Microsoft before a server can send. See
-  [setup](doc/setup.md).
 
 ## Documentation
 
 - [Setup](doc/setup.md): requirements, runtime install and shipping, Microsoft Entra app
-  registration, the WNS mapping request, the remote ID.
+  registration, the remote ID.
 - [Packaging and manifests](doc/packaging.md): MSIX, sparse package, unpackaged, activation.
 - [Client integration](doc/client.md): API, renewal, logout, threading.
 - [Server side](doc/server.md): token, sending raw and toast pushes, response codes, privacy.

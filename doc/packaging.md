@@ -75,12 +75,12 @@ also the `runFullTrust` capability for a full-trust desktop app. The `msix` pub 
 declare the framework dependency or the COM servers, so write the manifest by hand (or merge
 these entries into the one the tool produces).
 
-### 4. WNS mapping
+### 4. Package Family Name
 
-For a packaged app, ask Microsoft to map the app by its **Package Family Name** as well as the
-Entra registration (see the mapping request in [setup](setup.md)). Read the Package Family Name
-from `getStatus().packageFamilyName` or `Get-AppxPackage <name>`. It depends on the identity
-name and the publisher, so a different signing certificate gives a different name.
+Read the Package Family Name from `getStatus().packageFamilyName` or `Get-AppxPackage <name>`.
+It depends on the identity name and the publisher, so a different signing certificate gives a
+different name. Per Microsoft, no mapping request is needed when the same Entra app requests the
+channel and sends the push. This was not tested live in packaged mode.
 
 ### 5. What the app sees
 
@@ -119,7 +119,6 @@ A sparse package gives an installed exe package identity without moving the file
 4. The installer registers the package per user with the install folder as external location
    (`Add-AppxPackage -Path app.msix -ExternalLocation <install dir>`, or
    `PackageManager.AddPackageByUriAsync` with `ExternalLocationUri`) and removes it on uninstall.
-5. Ask Microsoft to map the Package Family Name (see 4 above).
 
 The plugin then sees identity and skips the bootstrapper; the runtime comes from the dependency.
 

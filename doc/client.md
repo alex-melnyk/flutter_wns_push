@@ -34,7 +34,8 @@ Future<void> startPush() async {
 }
 ```
 
-`<remote id GUID>` is the Entra Object ID or client ID; see [setup](setup.md).
+`<remote id GUID>` is the Application (client) ID of your Entra app registration; see [setup](setup.md). The
+Object ID on the registration's Overview page gives 403.
 
 ## API
 

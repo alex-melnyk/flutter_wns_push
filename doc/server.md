@@ -13,7 +13,7 @@ Content-Type: application/x-www-form-urlencoded
 grant_type=client_credentials
 &client_id=<client-id>
 &client_secret=<client-secret>
-&scope=https://wns.notify.windows.com/.default
+&scope=https://wns.windows.com/.default
 ```
 
 The JSON response has `access_token` and `expires_in` (seconds).
@@ -22,7 +22,7 @@ The JSON response has `access_token` and `expires_in` (seconds).
   Do not request a token for every send.
 - When WNS answers `401`, drop the cached token, fetch a new one and retry once.
 - If this request fails, see [troubleshooting](troubleshooting.md): `AADSTS500011` means the
-  [mapping request](setup.md) is not done; `AADSTS7000215` means a wrong secret (often the
+  wrong scope (use `https://wns.windows.com/.default`); `AADSTS7000215` means a wrong secret (often the
   Secret ID instead of the Value).
 
 ## 2. POST to the channel URI
@@ -96,7 +96,7 @@ support cases.
 | 200 | Accepted by WNS. Check `X-WNS-Status` (`received`, `dropped`, `channelthrottled`). | Done. A `dropped` status means the device was not reachable for that type. |
 | 400 | Bad request: wrong headers or malformed XML. | Fix the request. Do not retry as is. |
 | 401 | The token is expired or invalid. | Fetch a new token and retry once. |
-| 403 | The token is for another app than the channel, or the registration is not mapped to WNS. | Check the client ID and the [mapping](setup.md). Do not retry in a loop. |
+| 403 | The channel was made with the app registration's Object ID, or the token is from another app than the channel. | Create the channel with the Application (client) ID and get the token for the same app ([setup](setup.md)). Do not retry in a loop. |
 | 404 | The channel URI is not valid. | Delete the channel. The app creates a new one. |
 | 406 | The channel was throttled. | Slow down. Honor `Retry-After`. |
 | 410 | The channel expired or was closed. | Delete the channel. The app creates a new one. |
