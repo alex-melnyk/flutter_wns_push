@@ -132,6 +132,28 @@ TEST(HResultToString, FormatsAsEightHexDigits) {
   EXPECT_EQ(HResultToString(static_cast<HRESULT>(0x12)), "0x00000012");
 }
 
+// --- IsAlreadyRegisteredResult ---------------------------------------------
+
+TEST(IsAlreadyRegisteredResult, AcceptsErrorAlreadyRegistered) {
+  EXPECT_TRUE(
+      IsAlreadyRegisteredResult(HRESULT_FROM_WIN32(ERROR_ALREADY_REGISTERED)));
+  EXPECT_TRUE(IsAlreadyRegisteredResult(static_cast<HRESULT>(0x800704DA)));
+}
+
+TEST(IsAlreadyRegisteredResult, RejectsOtherResults) {
+  EXPECT_FALSE(IsAlreadyRegisteredResult(S_OK));
+  EXPECT_FALSE(IsAlreadyRegisteredResult(E_FAIL));
+  EXPECT_FALSE(IsAlreadyRegisteredResult(E_UNEXPECTED));
+  EXPECT_FALSE(IsAlreadyRegisteredResult(
+      HRESULT_FROM_WIN32(ERROR_OPERATION_IN_PROGRESS)));
+  EXPECT_FALSE(
+      IsAlreadyRegisteredResult(HRESULT_FROM_WIN32(ERROR_SERVICE_EXISTS)));
+  EXPECT_FALSE(IsAlreadyRegisteredResult(HRESULT_FROM_WIN32(ERROR_NOT_FOUND)));
+  // The bare Win32 code, not wrapped in an HRESULT.
+  EXPECT_FALSE(
+      IsAlreadyRegisteredResult(static_cast<HRESULT>(ERROR_ALREADY_REGISTERED)));
+}
+
 // --- GetString -------------------------------------------------------------
 
 TEST(GetString, ReturnsStringValue) {
