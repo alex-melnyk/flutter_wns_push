@@ -1,3 +1,24 @@
+## 0.3.1
+
+* Fix: an unpackaged app crashed at once (`0xC0000409` in `Microsoft.WindowsAppRuntime.dll`)
+  when a toast click started it while toast registration failed. When
+  `AppNotificationManager.Register()` fails, the Windows App SDK never creates the event that
+  `AppInstance.GetActivatedEventArgs()` waits on in a process started for a toast click, and
+  it fail-fasts. The plugin now skips that call in this case: the app starts,
+  `getInitialActivation()` reports a toast start with empty arguments, and the reason is in
+  `getStatus().lastError`.
+* Fix: `setToastIdentity` no longer re-registers when the process AppUserModelID was changed
+  after the plugin loaded (`SetCurrentProcessExplicitAppUserModelID`, for example by another
+  notification plugin). The registration then went to the new ID while the toasts stayed
+  under the old one: the toasts kept the old name, and clicks on them no longer reached the
+  running app. The call now fails with `toast_identity_failed` and leaves the start-up
+  registration in place.
+* Fix: in an elevated process the plugin no longer reports toasts as registered
+  (`toastRegistered`). `Register()` does nothing there.
+* Troubleshooting: `0x80040154` ("Class not registered") from `createChannel` and from toast
+  registration means that the Windows App Runtime's Singleton package is missing. Install the
+  runtime with its redistributable installer.
+
 ## 0.3.0
 
 * New: `showToast` takes an optional `tag` and `group`
