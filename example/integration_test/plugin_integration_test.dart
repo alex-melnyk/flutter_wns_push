@@ -59,6 +59,42 @@ void main() {
     );
   });
 
+  testWidgets('tagged toast can be shown and removed', (tester) async {
+    await FlutterWnsPush.showToast(
+      title: 'Integration test',
+      body: 'Tagged toast from the plugin test',
+      tag: 'it-tag',
+      group: 'it-group',
+    );
+    await FlutterWnsPush.removeToast(tag: 'it-tag', group: 'it-group');
+    await FlutterWnsPush.removeToast(tag: 'it-tag');
+    await FlutterWnsPush.removeToastGroup('it-group');
+    await FlutterWnsPush.removeAllToasts();
+  });
+
+  testWidgets('a tag longer than 64 characters is bad_args', (tester) async {
+    await expectLater(
+      FlutterWnsPush.showToast(title: 'x', tag: 'x' * 65),
+      throwsA(
+        isA<Object>().having(
+          (e) => e.toString(),
+          'message',
+          contains('bad_args'),
+        ),
+      ),
+    );
+    await expectLater(
+      FlutterWnsPush.removeToast(tag: ''),
+      throwsA(
+        isA<Object>().having(
+          (e) => e.toString(),
+          'message',
+          contains('bad_args'),
+        ),
+      ),
+    );
+  });
+
   testWidgets('unregister succeeds', (tester) async {
     await FlutterWnsPush.unregister();
   });
