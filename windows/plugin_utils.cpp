@@ -1,7 +1,9 @@
 #include "plugin_utils.h"
 
 #include <cstdio>
+#include <filesystem>
 #include <sstream>
+#include <system_error>
 
 namespace flutter_wns_push {
 
@@ -87,6 +89,67 @@ std::string WideToUtf8(std::wstring_view text) {
   ::WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
                         out.data(), size, nullptr, nullptr);
   return out;
+}
+
+std::wstring Utf8ToWide(std::string_view text) {
+  if (text.empty()) {
+    return {};
+  }
+  const int size =
+      ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
+                            static_cast<int>(text.size()), nullptr, 0);
+  if (size <= 0) {
+    return {};
+  }
+  std::wstring out(static_cast<size_t>(size), L'\0');
+  ::MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(),
+                        static_cast<int>(text.size()), out.data(), size);
+  return out;
+}
+
+bool IsSupportedToastIconExtension(std::wstring_view path) {
+  static constexpr const wchar_t* kExtensions[] = {L".png", L".ico", L".jpg",
+                                                   L".bmp"};
+  const std::wstring extension =
+      std::filesystem::path(path).extension().wstring();
+  for (const wchar_t* supported : kExtensions) {
+    if (::CompareStringOrdinal(extension.c_str(), -1, supported, -1, TRUE) ==
+        CSTR_EQUAL) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::string ValidateToastIdentity(const std::string& display_name,
+                                  const std::string& icon_path_utf8,
+                                  std::wstring* icon_path) {
+  if (display_name.find_first_not_of(" \t\r\n") == std::string::npos) {
+    return "displayName must not be empty";
+  }
+  if (icon_path_utf8.empty()) {
+    return "iconPath must not be empty";
+  }
+  const std::wstring wide = Utf8ToWide(icon_path_utf8);
+  if (wide.empty()) {
+    return "iconPath is not valid UTF-8";
+  }
+  std::filesystem::path path(wide);
+  if (!path.is_absolute()) {
+    return "iconPath must be an absolute path: " + icon_path_utf8;
+  }
+  if (!IsSupportedToastIconExtension(wide)) {
+    return "iconPath must be a .png, .ico, .jpg or .bmp file: " +
+           icon_path_utf8;
+  }
+  std::error_code error;
+  if (!std::filesystem::is_regular_file(path, error)) {
+    return "iconPath is not an existing file: " + icon_path_utf8;
+  }
+  if (icon_path != nullptr) {
+    *icon_path = path.lexically_normal().make_preferred().wstring();
+  }
+  return {};
 }
 
 flutter::EncodableValue PayloadToValue(const uint8_t* data, size_t size) {

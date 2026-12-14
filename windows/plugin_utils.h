@@ -39,6 +39,24 @@ std::string BuildToastXml(const flutter::EncodableMap& args);
 // input gives an empty string.
 std::string WideToUtf8(std::wstring_view text);
 
+// UTF-8 (from Dart) to UTF-16. Returns an empty string for empty or invalid
+// UTF-8 input.
+std::wstring Utf8ToWide(std::string_view text);
+
+// Whether `path` ends in an extension that the Windows App SDK accepts for a
+// toast icon: .png, .ico, .jpg or .bmp, in any case.
+bool IsSupportedToastIconExtension(std::wstring_view path);
+
+// Checks the arguments of setToastIdentity. Returns an empty string when they
+// are valid and stores the icon path, normalised with backslashes, in
+// `icon_path`. Otherwise returns why they are not valid:
+// - the display name is empty or only white space;
+// - the icon path is empty, not valid UTF-8, not absolute (a drive letter or a
+//   UNC path), has an unsupported extension or is not an existing file.
+std::string ValidateToastIdentity(const std::string& display_name,
+                                  const std::string& icon_path_utf8,
+                                  std::wstring* icon_path);
+
 // Push payload bytes as sent to Dart (a Uint8List): the bytes unchanged, with
 // no encoding assumed. Dart decodes them as UTF-8.
 flutter::EncodableValue PayloadToValue(const uint8_t* data, size_t size);
