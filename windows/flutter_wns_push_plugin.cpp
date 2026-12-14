@@ -77,6 +77,19 @@ const char* ChannelStatusName(push::PushNotificationChannelStatus status) {
   return "unknown";
 }
 
+// PushNotificationManager::Register(), where "already registered" counts as
+// success: the earlier registration of this process is still in effect and
+// keeps the PushReceived handler attached. Other errors are thrown.
+void RegisterPush() {
+  try {
+    push::PushNotificationManager::Default().Register();
+  } catch (const winrt::hresult_error& e) {
+    if (!IsAlreadyRegisteredResult(e.code())) {
+      throw;
+    }
+  }
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -296,7 +309,7 @@ void FlutterWnsPushPlugin::Initialize() {
               });
             }
           });
-      push::PushNotificationManager::Default().Register();
+      RegisterPush();
       s.push_registered = true;
     }
   } catch (const winrt::hresult_error& e) {
@@ -377,14 +390,19 @@ void FlutterWnsPushPlugin::HandleMethodCall(
     }
     CreateChannel(*remote_id, std::move(result));
   } else if (method == "unregister") {
+    // Closes the channel only. The process-level Register() made at startup
+    // stays in effect until the process exits, as the Windows App SDK expects:
+    // in its PushNotificationManager (1.8), Unregister() removes only the
+    // foreground sink (unpackaged) or the COM activator (packaged) and keeps
+    // the long-running-process registration or the push trigger, so the next
+    // Register() in the same process throws ERROR_ALREADY_REGISTERED
+    // (0x800704DA). Only UnregisterAll() clears that state, and it also drops
+    // the app's background activation. A closed channel no longer receives
+    // pushes; createChannel() makes a new one on the same registration.
     try {
       if (s.channel) {
         s.channel.Close();
         s.channel = nullptr;
-      }
-      if (s.push_registered) {
-        push::PushNotificationManager::Default().Unregister();
-        s.push_registered = false;
       }
       result->Success();
     } catch (const winrt::hresult_error& e) {
@@ -421,9 +439,10 @@ void FlutterWnsPushPlugin::CreateChannel(
   }
 
   try {
-    // Register() again after unregister().
+    // Normally registered since startup; retry if that Register() failed.
+    // "Already registered" means the registration is in effect: go on.
     if (!s.push_registered) {
-      push::PushNotificationManager::Default().Register();
+      RegisterPush();
       s.push_registered = true;
     }
 

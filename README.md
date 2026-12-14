@@ -81,7 +81,7 @@ Details: [Packaging and manifests](doc/packaging.md).
 - `setToastIdentity(displayName:, iconPath:)`: optional, unpackaged apps only: the app name and
   icon shown on toasts, instead of the ones Windows takes from the exe. See
   [Client integration](doc/client.md#toast-name-and-icon-unpackaged-apps).
-- `unregister()`: closes the channel and unregisters the process.
+- `unregister()`: closes the current channel; `createChannel` works again afterwards.
 - `getInitialActivation()`: what started the process (launch, toast click, push).
 - `getStatus()`: diagnostics (bootstrap HRESULT, registration state, last error).
 

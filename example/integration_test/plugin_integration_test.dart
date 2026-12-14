@@ -63,6 +63,23 @@ void main() {
     await FlutterWnsPush.unregister();
   });
 
+  testWidgets(
+    'createChannel works again after unregister (sign-out, sign-in)',
+    (tester) async {
+      final first = await FlutterWnsPush.createChannel(_dummyRemoteId);
+      expect(first.uri, startsWith('https://'));
+
+      await FlutterWnsPush.unregister();
+      expect((await FlutterWnsPush.getStatus()).values['hasChannel'], isFalse);
+
+      final second = await FlutterWnsPush.createChannel(_dummyRemoteId);
+      expect(Uri.parse(second.uri).host, endsWith('notify.windows.com'));
+      final status = await FlutterWnsPush.getStatus();
+      expect(status.values['hasChannel'], isTrue);
+      expect(status.pushRegistered, isTrue, reason: status.lastError);
+    },
+  );
+
   testWidgets('getInitialActivation is launch', (tester) async {
     final activation = await FlutterWnsPush.getInitialActivation();
     expect(activation.kind, WnsActivationKind.launch);

@@ -13,6 +13,10 @@ std::string HResultToString(HRESULT hr) {
   return buffer;
 }
 
+bool IsAlreadyRegisteredResult(HRESULT hr) {
+  return hr == HRESULT_FROM_WIN32(ERROR_ALREADY_REGISTERED);
+}
+
 const std::string* GetString(const flutter::EncodableMap& map,
                              const char* key) {
   auto it = map.find(flutter::EncodableValue(key));

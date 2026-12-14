@@ -20,6 +20,14 @@ namespace flutter_wns_push {
 // Formats an HRESULT as "0x%08X".
 std::string HResultToString(HRESULT hr);
 
+// Whether `hr` from PushNotificationManager::Register() means that this process
+// is already registered: HRESULT_FROM_WIN32(ERROR_ALREADY_REGISTERED),
+// 0x800704DA, "The service is already registered". The Windows App SDK throws
+// it while an earlier Register() of this process is still in effect, including
+// after Unregister() (which keeps part of the registration). That registration
+// is usable as is.
+bool IsAlreadyRegisteredResult(HRESULT hr);
+
 // Returns the string stored under `key`, or nullptr when the key is missing or
 // the value is not a string.
 const std::string* GetString(const flutter::EncodableMap& map, const char* key);
