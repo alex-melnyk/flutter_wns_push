@@ -7,6 +7,8 @@
 * No mapping request to Microsoft is needed when the same Entra app requests the channel and
   sends the push. The request instructions are removed.
 * Raw push delivery is verified live, end to end, in unpackaged mode.
+* Troubleshooting: a toast push that WNS accepts but that shows no banner (Remote Desktop,
+  Do Not Disturb).
 
 ## 0.1.0
 
