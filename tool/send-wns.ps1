@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   1. Gets an OAuth access token from Microsoft Entra ID with the client
-     credentials flow (scope https://wns.notify.windows.com/.default).
+     credentials flow (scope https://wns.windows.com/.default).
   2. POSTs the notification to the channel URI.
 
   The client secret is read from the WNS_CLIENT_SECRET environment variable.
@@ -58,7 +58,7 @@ $form = New-Object 'System.Collections.Generic.List[System.Collections.Generic.K
 $form.Add((New-Object 'System.Collections.Generic.KeyValuePair[string,string]' 'grant_type', 'client_credentials'))
 $form.Add((New-Object 'System.Collections.Generic.KeyValuePair[string,string]' 'client_id', $ClientId))
 $form.Add((New-Object 'System.Collections.Generic.KeyValuePair[string,string]' 'client_secret', $secret))
-$form.Add((New-Object 'System.Collections.Generic.KeyValuePair[string,string]' 'scope', 'https://wns.notify.windows.com/.default'))
+$form.Add((New-Object 'System.Collections.Generic.KeyValuePair[string,string]' 'scope', 'https://wns.windows.com/.default'))
 $tokenUrl = "https://login.microsoftonline.com/$TenantId/oauth2/v2.0/token"
 
 $tokenResponse = $http.PostAsync($tokenUrl, ([System.Net.Http.FormUrlEncodedContent]::new($form))).GetAwaiter().GetResult()

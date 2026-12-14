@@ -143,7 +143,7 @@ class _HomePageState extends State<HomePage> {
               decoration: const InputDecoration(
                 labelText: 'Remote ID (Entra app GUID)',
                 helperText:
-                    'Try the Application (client) ID and the Object ID.',
+                    'Use the Application (client) ID.',
                 border: OutlineInputBorder(),
               ),
             ),
