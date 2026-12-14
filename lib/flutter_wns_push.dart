@@ -30,7 +30,12 @@ class FlutterWnsPush {
   static Future<WnsChannel> createChannel(String remoteId) =>
       _platform.createChannel(remoteId);
 
-  /// Closes the current channel and unregisters this process from push.
+  /// Closes the current channel, for example when the user signs out.
+  ///
+  /// WNS stops accepting pushes for the channel's URI. The process stays
+  /// registered for push, so [onRawMessage] keeps its listeners and a later
+  /// [createChannel] in the same process returns a new channel. Your server
+  /// must also delete the old channel URI it stored.
   static Future<void> unregister() => _platform.unregister();
 
   /// What started this process: a normal launch, a toast click or (phase 2)
