@@ -1,3 +1,18 @@
+## 0.3.0
+
+* New: `showToast` takes an optional `tag` and `group`
+  (`AppNotification.Tag` / `Group`). A new toast with the same tag and group replaces the one
+  shown. Each must not be empty and can be at most 64 UTF-16 code units; otherwise the call
+  fails with `bad_args`. Calls without them work as before.
+* New: `removeToast(tag:, group:)`, `removeToastGroup(group)` and `removeAllToasts()` remove
+  this app's toasts from the notification center (`AppNotificationManager.RemoveByTagAsync`,
+  `RemoveByTagAndGroupAsync`, `RemoveByGroupAsync`, `RemoveAllAsync`), for example once the
+  user has read the content in the app, or on sign-out. They fail with `bad_args`,
+  `unsupported` (no runtime, or an elevated process) or `toast_remove_failed` (HRESULT in
+  `details['hresult']`); the error is also kept in `getStatus().lastError`. The platform
+  thread is not blocked while Windows removes the toasts.
+* Example app: buttons that show a tagged toast, remove it and remove all toasts.
+
 ## 0.2.2
 
 * Fix: `createChannel` after `unregister()` in the same process failed with `0x800704DA`

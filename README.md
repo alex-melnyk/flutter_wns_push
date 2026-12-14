@@ -77,7 +77,11 @@ Details: [Packaging and manifests](doc/packaging.md).
 - `createChannel(remoteId)`: returns the channel URI and its expiry.
 - `onRawMessage`: raw (`wns/raw`) payloads while the app runs.
 - `onToastActivated` / `onToastActivatedDetails`: toast clicks (arguments, input fields).
-- `showToast(...)`: local toast (title/body or full toast XML).
+- `showToast(...)`: local toast (title/body or full toast XML), with an optional `tag` and
+  `group` to replace or remove it later.
+- `removeToast(tag:, group:)`, `removeToastGroup(group)`, `removeAllToasts()`: remove this
+  app's toasts from the notification center, for example when their content was read or the
+  user signs out.
 - `setToastIdentity(displayName:, iconPath:)`: optional, unpackaged apps only: the app name and
   icon shown on toasts, instead of the ones Windows takes from the exe. See
   [Client integration](doc/client.md#toast-name-and-icon-unpackaged-apps).
@@ -93,7 +97,7 @@ Details: [Packaging and manifests](doc/packaging.md).
 
    ```yaml
    dependencies:
-     flutter_wns_push: ^0.2.0
+     flutter_wns_push: ^0.3.0
    ```
 
 3. Use it:
@@ -134,7 +138,8 @@ flutter run -d windows --dart-define=WNS_REMOTE_ID=<guid>
 ```
 
 The example shows `isSupported` and the bootstrap result, has a field for the remote ID, a
-"Create channel" button (the URI can be copied), a "Show local test toast" button, and a log of
+"Create channel" button (the URI can be copied), a "Show local test toast" button, buttons that
+show a tagged toast, remove it and remove all toasts, and a log of
 raw messages and toast clicks. It also builds as MSIX (packaged mode): see [packaging](doc/packaging.md).
 
 ## Testing
