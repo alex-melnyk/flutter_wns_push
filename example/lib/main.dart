@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -102,6 +103,28 @@ class _HomePageState extends State<HomePage> {
     _add('unregistered');
   });
 
+  // Unpackaged only: replaces the toast name and icon that Windows takes from
+  // the exe. The icon is a Flutter asset, so it sits next to the exe under
+  // data\flutter_assets.
+  Future<void> _setToastIdentity() => _run('setToastIdentity', () async {
+    final iconPath = [
+      File(Platform.resolvedExecutable).parent.path,
+      'data',
+      'flutter_assets',
+      'assets',
+      'toast_icon.ico',
+    ].join(Platform.pathSeparator);
+    final applied = await FlutterWnsPush.setToastIdentity(
+      displayName: 'WNS Push Example',
+      iconPath: iconPath,
+    );
+    _add(
+      applied
+          ? 'toast identity set (icon $iconPath)'
+          : 'toast identity unchanged: packaged app, see the manifest',
+    );
+  });
+
   Future<void> _showToast() => _run('showToast', () async {
     final stamp = DateTime.now().millisecondsSinceEpoch;
     await FlutterWnsPush.showToast(
@@ -166,6 +189,11 @@ class _HomePageState extends State<HomePage> {
                   key: const ValueKey('showToast'),
                   onPressed: _busy ? null : _showToast,
                   child: const Text('Show local test toast'),
+                ),
+                OutlinedButton(
+                  key: const ValueKey('setToastIdentity'),
+                  onPressed: _busy ? null : _setToastIdentity,
+                  child: const Text('Set toast name and icon'),
                 ),
               ],
             ),

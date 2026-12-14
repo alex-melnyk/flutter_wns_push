@@ -40,6 +40,7 @@ same in both modes.
 | Raw push while the app runs | Yes | Yes | Yes |
 | Raw push starts a closed app | No | Yes (COM activator in the manifest) | Yes (COM activator in the manifest) |
 | Toast click starts a closed app | Yes, handled by the runtime | Yes (activator in the manifest) | Yes (activator in the manifest) |
+| Toast name and icon | From the exe (or its Start menu shortcut); `setToastIdentity` can set them | From the manifest | From the manifest |
 | Remote ID | Application (client) ID of the Entra app | Application (client) ID of the Entra app | Application (client) ID of the Entra app |
 | Installer | Any (MSI, Inno Setup, zip) | MSIX, App Installer, Store | MSI plus a registration step |
 | Extra setup | Ship the bootstrapper DLL and the runtime installer | Manifest entries | Manifest entries and the package registration |
@@ -57,6 +58,7 @@ Details: [Packaging and manifests](doc/packaging.md).
   CI.
 - The remote ID for `createChannel` is the Application (client) ID. The Object ID on the app
   registration's Overview page gives 403. See [setup](doc/setup.md).
+- `setToastIdentity` is covered by unit tests and CI builds, but not verified live yet.
 - In an unpackaged app a raw push reaches the app **only while it runs**. Waking a closed app
   needs package identity ([packaging](doc/packaging.md)).
 
@@ -76,6 +78,9 @@ Details: [Packaging and manifests](doc/packaging.md).
 - `onRawMessage`: raw (`wns/raw`) payloads while the app runs.
 - `onToastActivated` / `onToastActivatedDetails`: toast clicks (arguments, input fields).
 - `showToast(...)`: local toast (title/body or full toast XML).
+- `setToastIdentity(displayName:, iconPath:)`: optional, unpackaged apps only: the app name and
+  icon shown on toasts, instead of the ones Windows takes from the exe. See
+  [Client integration](doc/client.md#toast-name-and-icon-unpackaged-apps).
 - `unregister()`: closes the channel and unregisters the process.
 - `getInitialActivation()`: what started the process (launch, toast click, push).
 - `getStatus()`: diagnostics (bootstrap HRESULT, registration state, last error).
@@ -88,7 +93,7 @@ Details: [Packaging and manifests](doc/packaging.md).
 
    ```yaml
    dependencies:
-     flutter_wns_push: ^0.1.0
+     flutter_wns_push: ^0.2.0
    ```
 
 3. Use it:

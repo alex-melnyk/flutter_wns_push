@@ -117,6 +117,10 @@ class WnsStatus {
   bool get pushRegistered => values['pushRegistered'] == true;
   bool get toastRegistered => values['toastRegistered'] == true;
 
+  /// Toast display name set by `FlutterWnsPush.setToastIdentity`, empty while
+  /// the default identity (from the exe) is in use.
+  String get toastDisplayName => values['toastDisplayName'] as String? ?? '';
+
   /// Last native error, empty when none.
   String get lastError => values['lastError'] as String? ?? '';
 

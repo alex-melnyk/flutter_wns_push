@@ -265,6 +265,74 @@ void main() {
     });
   });
 
+  group('setToastIdentity', () {
+    test('sends the name and icon path and returns the result', () async {
+      handler = (_) async => true;
+      final applied = await platform.setToastIdentity(
+        displayName: 'My App',
+        iconPath: r'C:\Program Files\My App\icon.png',
+      );
+      expect(applied, isTrue);
+      expect(calls.single.method, 'setToastIdentity');
+      expect(calls.single.arguments, {
+        'displayName': 'My App',
+        'iconPath': r'C:\Program Files\My App\icon.png',
+      });
+    });
+
+    test('false in a packaged app', () async {
+      handler = (_) async => false;
+      expect(
+        await platform.setToastIdentity(displayName: 'a', iconPath: 'b'),
+        isFalse,
+      );
+    });
+
+    test('null result is false', () async {
+      handler = (_) async => null;
+      expect(
+        await platform.setToastIdentity(displayName: 'a', iconPath: 'b'),
+        isFalse,
+      );
+    });
+
+    for (final code in ['bad_args', 'unsupported', 'toast_identity_failed']) {
+      test('passes $code through', () async {
+        handler = (_) async =>
+            throw PlatformException(code: code, message: 'why');
+        expect(
+          platform.setToastIdentity(displayName: '', iconPath: 'icon.png'),
+          throwsA(isA<PlatformException>().having((e) => e.code, 'code', code)),
+        );
+      });
+    }
+
+    test(
+      'FlutterWnsPush.setToastIdentity forwards through the platform',
+      () async {
+        final defaultPlatform = MethodChannelFlutterWnsPush();
+        messenger.setMockMethodCallHandler(defaultPlatform.methodChannel, (
+          call,
+        ) async {
+          calls.add(call);
+          return true;
+        });
+        expect(
+          await FlutterWnsPush.setToastIdentity(
+            displayName: 'N',
+            iconPath: r'C:\i.ico',
+          ),
+          isTrue,
+        );
+        expect(calls.single.method, 'setToastIdentity');
+        expect(calls.single.arguments, {
+          'displayName': 'N',
+          'iconPath': r'C:\i.ico',
+        });
+      },
+    );
+  });
+
   group('onRawMessage', () {
     test('decodes byte payloads and listens/cancels natively', () async {
       final events = <String>[];

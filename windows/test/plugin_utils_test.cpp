@@ -1,6 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "plugin_utils.h"
@@ -351,6 +354,155 @@ TEST(IsPackagedResult, OtherErrorsAreTreatedAsUnpackaged) {
 TEST(RuntimeModeName, NamesBothModes) {
   EXPECT_STREQ(RuntimeModeName(true), "packaged");
   EXPECT_STREQ(RuntimeModeName(false), "bootstrapper");
+}
+
+// --- Utf8ToWide ------------------------------------------------------------
+
+TEST(Utf8ToWide, ConvertsAscii) { EXPECT_EQ(Utf8ToWide("abc"), L"abc"); }
+
+TEST(Utf8ToWide, ConvertsNonAscii) {
+  EXPECT_EQ(Utf8ToWide("\xD0\x96"), L"\u0416");
+}
+
+TEST(Utf8ToWide, EmptyGivesEmpty) { EXPECT_EQ(Utf8ToWide(""), L""); }
+
+TEST(Utf8ToWide, InvalidUtf8GivesEmpty) {
+  EXPECT_EQ(Utf8ToWide("\xC3\x28"), L"");
+}
+
+TEST(Utf8ToWide, RoundTripsWithWideToUtf8) {
+  const std::string text = "Caf\xC3\xA9 \xE2\x9C\x93";
+  EXPECT_EQ(WideToUtf8(Utf8ToWide(text)), text);
+}
+
+// --- IsSupportedToastIconExtension -----------------------------------------
+
+TEST(IsSupportedToastIconExtension, AcceptsSupportedExtensions) {
+  EXPECT_TRUE(IsSupportedToastIconExtension(L"C:\\a\\icon.png"));
+  EXPECT_TRUE(IsSupportedToastIconExtension(L"C:\\a\\icon.ico"));
+  EXPECT_TRUE(IsSupportedToastIconExtension(L"C:\\a\\icon.jpg"));
+  EXPECT_TRUE(IsSupportedToastIconExtension(L"C:\\a\\icon.bmp"));
+}
+
+TEST(IsSupportedToastIconExtension, IgnoresCase) {
+  EXPECT_TRUE(IsSupportedToastIconExtension(L"C:\\a\\ICON.PNG"));
+  EXPECT_TRUE(IsSupportedToastIconExtension(L"C:\\a\\icon.Ico"));
+}
+
+TEST(IsSupportedToastIconExtension, RejectsOtherExtensions) {
+  EXPECT_FALSE(IsSupportedToastIconExtension(L"C:\\a\\icon.jpeg"));
+  EXPECT_FALSE(IsSupportedToastIconExtension(L"C:\\a\\icon.svg"));
+  EXPECT_FALSE(IsSupportedToastIconExtension(L"C:\\a\\icon.png.txt"));
+  EXPECT_FALSE(IsSupportedToastIconExtension(L"C:\\a\\icon"));
+  EXPECT_FALSE(IsSupportedToastIconExtension(L""));
+}
+
+// --- ValidateToastIdentity -------------------------------------------------
+
+class ValidateToastIdentityTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    dir_ = std::filesystem::temp_directory_path() /
+           ("flutter_wns_push_test_" +
+            std::to_string(::GetCurrentProcessId()));
+    std::filesystem::create_directories(dir_);
+    icon_ = dir_ / L"icon.png";
+    std::ofstream(icon_) << "not really a png";
+  }
+
+  void TearDown() override {
+    std::error_code ignored;
+    std::filesystem::remove_all(dir_, ignored);
+  }
+
+  static std::string Utf8(const std::filesystem::path& path) {
+    return WideToUtf8(path.wstring());
+  }
+
+  std::filesystem::path dir_;
+  std::filesystem::path icon_;
+};
+
+TEST_F(ValidateToastIdentityTest, AcceptsNameAndExistingIcon) {
+  std::wstring out;
+  EXPECT_EQ(ValidateToastIdentity("My App", Utf8(icon_), &out), "");
+  EXPECT_EQ(out, icon_.wstring());
+}
+
+TEST_F(ValidateToastIdentityTest, NormalisesSlashesAndDots) {
+  std::string path = Utf8(dir_ / L"." / L"icon.png");
+  for (char& c : path) {
+    if (c == '\\') c = '/';
+  }
+  std::wstring out;
+  EXPECT_EQ(ValidateToastIdentity("My App", path, &out), "");
+  EXPECT_EQ(out, icon_.wstring());
+}
+
+TEST_F(ValidateToastIdentityTest, AcceptsNonAsciiPath) {
+  const std::filesystem::path icon =
+      dir_ / L"\u0437\u043D\u0430\u0447\u043E\u043A.ico";
+  std::ofstream(icon) << "x";
+  std::wstring out;
+  EXPECT_EQ(ValidateToastIdentity("App", Utf8(icon), &out), "");
+  EXPECT_EQ(out, icon.wstring());
+}
+
+TEST_F(ValidateToastIdentityTest, AcceptsNullOutput) {
+  EXPECT_EQ(ValidateToastIdentity("App", Utf8(icon_), nullptr), "");
+}
+
+TEST_F(ValidateToastIdentityTest, RejectsEmptyOrBlankName) {
+  std::wstring out;
+  EXPECT_EQ(ValidateToastIdentity("", Utf8(icon_), &out),
+            "displayName must not be empty");
+  EXPECT_EQ(ValidateToastIdentity(" \t\r\n", Utf8(icon_), &out),
+            "displayName must not be empty");
+  EXPECT_TRUE(out.empty());
+}
+
+TEST_F(ValidateToastIdentityTest, RejectsEmptyIconPath) {
+  EXPECT_EQ(ValidateToastIdentity("App", "", nullptr),
+            "iconPath must not be empty");
+}
+
+TEST_F(ValidateToastIdentityTest, RejectsInvalidUtf8) {
+  EXPECT_EQ(ValidateToastIdentity("App", "C:\\\xC3\x28.png", nullptr),
+            "iconPath is not valid UTF-8");
+}
+
+TEST_F(ValidateToastIdentityTest, RejectsRelativePaths) {
+  for (const char* path :
+       {"icon.png", "assets\\icon.png", "\\icon.png", "C:icon.png"}) {
+    const std::string problem = ValidateToastIdentity("App", path, nullptr);
+    EXPECT_EQ(problem.rfind("iconPath must be an absolute path", 0), 0u)
+        << path << ": " << problem;
+  }
+}
+
+TEST_F(ValidateToastIdentityTest, RejectsUnsupportedExtension) {
+  const std::filesystem::path svg = dir_ / L"icon.svg";
+  std::ofstream(svg) << "x";
+  const std::string problem = ValidateToastIdentity("App", Utf8(svg), nullptr);
+  EXPECT_EQ(
+      problem.rfind("iconPath must be a .png, .ico, .jpg or .bmp file", 0), 0u)
+      << problem;
+}
+
+TEST_F(ValidateToastIdentityTest, RejectsMissingFile) {
+  const std::string problem =
+      ValidateToastIdentity("App", Utf8(dir_ / L"missing.png"), nullptr);
+  EXPECT_EQ(problem.rfind("iconPath is not an existing file", 0), 0u)
+      << problem;
+}
+
+TEST_F(ValidateToastIdentityTest, RejectsDirectory) {
+  const std::filesystem::path folder = dir_ / L"folder.png";
+  std::filesystem::create_directories(folder);
+  const std::string problem =
+      ValidateToastIdentity("App", Utf8(folder), nullptr);
+  EXPECT_EQ(problem.rfind("iconPath is not an existing file", 0), 0u)
+      << problem;
 }
 
 }  // namespace test

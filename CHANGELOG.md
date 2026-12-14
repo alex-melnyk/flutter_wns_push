@@ -1,3 +1,16 @@
+## 0.2.0
+
+* New: `FlutterWnsPush.setToastIdentity(displayName:, iconPath:)` sets the app name and icon
+  shown on toasts in an unpackaged app. By default the Windows App SDK takes them from the exe
+  (its file name and icon) or from a Start menu shortcut. The call re-registers with
+  `AppNotificationManager.Register(displayName, iconUri)`; toast clicks keep working. Call it
+  on every start, before the first toast. It returns `false` and does nothing in a packaged
+  app, where the manifest sets the name and icon. The icon must be an absolute path to an
+  existing `.png`, `.ico`, `.jpg` or `.bmp` file. Optional: without the call nothing changes.
+* `getStatus()` reports `toastDisplayName` (empty while the default identity is used).
+* Example app: a "Set toast name and icon" button.
+* Not verified live yet: the toast banner with the new name and icon.
+
 ## 0.1.1
 
 * Fix: the docs and `tool/send-wns.ps1` used the wrong token scope. Use
