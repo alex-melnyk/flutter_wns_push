@@ -236,6 +236,33 @@ void main() {
       expect(calls.single.arguments, <String, Object?>{});
     });
 
+    test('sends tag and group when given', () async {
+      await platform.showToast(title: 'T', tag: 'chat-1', group: 'chats');
+      expect(calls.single.arguments, {
+        'title': 'T',
+        'tag': 'chat-1',
+        'group': 'chats',
+      });
+    });
+
+    test('tag without group', () async {
+      await platform.showToast(xml: '<toast/>', tag: 't');
+      expect(calls.single.arguments, {'xml': '<toast/>', 'tag': 't'});
+    });
+
+    test('passes bad_args through (tag too long)', () async {
+      handler = (_) async => throw PlatformException(
+        code: 'bad_args',
+        message: 'tag must be at most 64 UTF-16 code units, got 65',
+      );
+      expect(
+        platform.showToast(title: 't', tag: 'x' * 65),
+        throwsA(
+          isA<PlatformException>().having((e) => e.code, 'code', 'bad_args'),
+        ),
+      );
+    });
+
     test('maps toast_failed', () async {
       handler = (_) async =>
           throw PlatformException(code: 'toast_failed', message: '0x80004005');
@@ -262,6 +289,109 @@ void main() {
       });
       await FlutterWnsPush.showToast(title: 'x');
       expect(calls.single.arguments, {'title': 'x'});
+    });
+  });
+
+  group('removeToast', () {
+    test('sends the tag only when group is null', () async {
+      await platform.removeToast(tag: 'chat-1');
+      expect(calls.single.method, 'removeToast');
+      expect(calls.single.arguments, {'tag': 'chat-1'});
+    });
+
+    test('sends tag and group', () async {
+      await platform.removeToast(tag: 'chat-1', group: 'chats');
+      expect(calls.single.arguments, {'tag': 'chat-1', 'group': 'chats'});
+    });
+
+    test('maps toast_remove_failed with the HRESULT in details', () async {
+      handler = (_) async => throw PlatformException(
+        code: 'toast_remove_failed',
+        message: 'removeToast failed: 0x80070005',
+        details: {'hresult': '0x80070005'},
+      );
+      await expectLater(
+        platform.removeToast(tag: 't'),
+        throwsA(
+          isA<PlatformException>()
+              .having((e) => e.code, 'code', 'toast_remove_failed')
+              .having(
+                (e) => (e.details as Map)['hresult'],
+                'details.hresult',
+                '0x80070005',
+              ),
+        ),
+      );
+    });
+
+    for (final code in ['bad_args', 'unsupported']) {
+      test('passes $code through', () async {
+        handler = (_) async => throw PlatformException(code: code);
+        expect(
+          platform.removeToast(tag: ''),
+          throwsA(isA<PlatformException>().having((e) => e.code, 'code', code)),
+        );
+      });
+    }
+  });
+
+  group('removeToastGroup', () {
+    test('sends the group', () async {
+      await platform.removeToastGroup('chats');
+      expect(calls.single.method, 'removeToastGroup');
+      expect(calls.single.arguments, {'group': 'chats'});
+    });
+
+    test('passes toast_remove_failed through', () async {
+      handler = (_) async =>
+          throw PlatformException(code: 'toast_remove_failed');
+      expect(
+        platform.removeToastGroup('g'),
+        throwsA(
+          isA<PlatformException>().having(
+            (e) => e.code,
+            'code',
+            'toast_remove_failed',
+          ),
+        ),
+      );
+    });
+  });
+
+  group('removeAllToasts', () {
+    test('calls removeAllToasts without arguments', () async {
+      await platform.removeAllToasts();
+      expect(calls.single.method, 'removeAllToasts');
+      expect(calls.single.arguments, isNull);
+    });
+
+    test('passes unsupported through', () async {
+      handler = (_) async => throw PlatformException(code: 'unsupported');
+      expect(
+        platform.removeAllToasts(),
+        throwsA(
+          isA<PlatformException>().having((e) => e.code, 'code', 'unsupported'),
+        ),
+      );
+    });
+
+    test('FlutterWnsPush remove calls forward through the platform', () async {
+      final defaultPlatform = MethodChannelFlutterWnsPush();
+      messenger.setMockMethodCallHandler(defaultPlatform.methodChannel, (
+        call,
+      ) async {
+        calls.add(call);
+        return null;
+      });
+      await FlutterWnsPush.removeToast(tag: 'a', group: 'b');
+      await FlutterWnsPush.removeToastGroup('b');
+      await FlutterWnsPush.removeAllToasts();
+      expect(calls.map((c) => c.method), [
+        'removeToast',
+        'removeToastGroup',
+        'removeAllToasts',
+      ]);
+      expect(calls.first.arguments, {'tag': 'a', 'group': 'b'});
     });
   });
 

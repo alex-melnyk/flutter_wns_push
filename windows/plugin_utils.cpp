@@ -156,6 +156,29 @@ std::string ValidateToastIdentity(const std::string& display_name,
   return {};
 }
 
+std::string ValidateToastTag(const std::string* value, const char* name,
+                             bool required, std::wstring* out) {
+  if (value == nullptr) {
+    return required ? std::string(name) + " is required" : std::string();
+  }
+  if (value->empty()) {
+    return std::string(name) + " must not be empty";
+  }
+  const std::wstring wide = Utf8ToWide(*value);
+  if (wide.empty()) {
+    return std::string(name) + " is not valid UTF-8";
+  }
+  if (wide.size() > kMaxToastTagLength) {
+    return std::string(name) + " must be at most " +
+           std::to_string(kMaxToastTagLength) +
+           " UTF-16 code units, got " + std::to_string(wide.size());
+  }
+  if (out != nullptr) {
+    *out = wide;
+  }
+  return {};
+}
+
 flutter::EncodableValue PayloadToValue(const uint8_t* data, size_t size) {
   if (data == nullptr || size == 0) {
     return flutter::EncodableValue(std::vector<uint8_t>());

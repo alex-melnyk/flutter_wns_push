@@ -527,5 +527,59 @@ TEST_F(ValidateToastIdentityTest, RejectsDirectory) {
       << problem;
 }
 
+// --- ValidateToastTag ------------------------------------------------------
+
+TEST(ValidateToastTag, MissingOptionalIsValidAndLeavesOutAlone) {
+  std::wstring out = L"keep";
+  EXPECT_EQ(ValidateToastTag(nullptr, "group", false, &out), "");
+  EXPECT_EQ(out, L"keep");
+}
+
+TEST(ValidateToastTag, MissingRequiredIsRejected) {
+  EXPECT_EQ(ValidateToastTag(nullptr, "tag", true, nullptr),
+            "tag is required");
+}
+
+TEST(ValidateToastTag, AcceptsAndConverts) {
+  const std::string value = "chat-42 \xC3\xA9";
+  std::wstring out;
+  EXPECT_EQ(ValidateToastTag(&value, "tag", true, &out), "");
+  EXPECT_EQ(out, L"chat-42 é");
+}
+
+TEST(ValidateToastTag, RejectsEmpty) {
+  const std::string value;
+  EXPECT_EQ(ValidateToastTag(&value, "group", false, nullptr),
+            "group must not be empty");
+}
+
+TEST(ValidateToastTag, RejectsInvalidUtf8) {
+  const std::string value = "\xC3\x28";
+  EXPECT_EQ(ValidateToastTag(&value, "tag", false, nullptr),
+            "tag is not valid UTF-8");
+}
+
+TEST(ValidateToastTag, AcceptsExactly64CodeUnits) {
+  const std::string value(kMaxToastTagLength, 'a');
+  std::wstring out;
+  EXPECT_EQ(ValidateToastTag(&value, "tag", true, &out), "");
+  EXPECT_EQ(out.size(), kMaxToastTagLength);
+}
+
+TEST(ValidateToastTag, Rejects65CodeUnits) {
+  const std::string value(kMaxToastTagLength + 1, 'a');
+  const std::string problem = ValidateToastTag(&value, "tag", true, nullptr);
+  EXPECT_EQ(problem.rfind("tag must be at most 64", 0), 0u) << problem;
+}
+
+TEST(ValidateToastTag, CountsUtf16CodeUnitsNotBytes) {
+  // 32 emoji: 128 UTF-8 bytes, 64 UTF-16 code units (surrogate pairs).
+  std::string value;
+  for (int i = 0; i < 32; ++i) value += "\xF0\x9F\x98\x80";
+  EXPECT_EQ(ValidateToastTag(&value, "group", false, nullptr), "");
+  value += "a";
+  EXPECT_NE(ValidateToastTag(&value, "group", false, nullptr), "");
+}
+
 }  // namespace test
 }  // namespace flutter_wns_push

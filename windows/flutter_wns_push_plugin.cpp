@@ -418,6 +418,9 @@ void FlutterWnsPushPlugin::HandleMethodCall(
     ShowToast(*args, std::move(result));
   } else if (method == "setToastIdentity") {
     SetToastIdentity(args ? *args : EncodableMap{}, std::move(result));
+  } else if (method == "removeToast" || method == "removeToastGroup" ||
+             method == "removeAllToasts") {
+    RemoveToasts(method, args ? *args : EncodableMap{}, std::move(result));
   } else {
     result->NotImplemented();
   }
@@ -525,9 +528,29 @@ void FlutterWnsPushPlugin::ShowToast(
                                      impl_->last_error);
     return;
   }
+  std::wstring tag;
+  std::wstring group;
+  std::string problem =
+      ValidateToastTag(GetString(args, "tag"), "tag", false, &tag);
+  if (problem.empty()) {
+    problem =
+        ValidateToastTag(GetString(args, "group"), "group", false, &group);
+  }
+  if (!problem.empty()) {
+    impl_->RecordError("showToast", problem);
+    result->Error("bad_args", problem);
+    return;
+  }
   const std::string xml = BuildToastXml(args);
   try {
     appnot::AppNotification notification(winrt::to_hstring(xml));
+    // A toast with the same tag and group as one already shown replaces it.
+    if (!tag.empty()) {
+      notification.Tag(winrt::hstring(tag));
+    }
+    if (!group.empty()) {
+      notification.Group(winrt::hstring(group));
+    }
     appnot::AppNotificationManager::Default().Show(notification);
     result->Success();
   } catch (const winrt::hresult_error& e) {
@@ -609,6 +632,112 @@ void FlutterWnsPushPlugin::SetToastIdentity(
     s.RecordError("AppNotificationManager.Register(displayName, iconUri)",
                   message);
     result->Error("toast_identity_failed", message);
+  }
+}
+
+void FlutterWnsPushPlugin::RemoveToasts(
+    const std::string& method, const EncodableMap& args,
+    std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+  Impl& s = *impl_;
+  if (!s.bootstrapped) {
+    result->Error("unsupported",
+                  "Windows App Runtime is not available: " + s.last_error);
+    return;
+  }
+
+  std::wstring tag;
+  std::wstring group;
+  std::string problem;
+  if (method == "removeToast") {
+    problem = ValidateToastTag(GetString(args, "tag"), "tag", true, &tag);
+    if (problem.empty()) {
+      problem =
+          ValidateToastTag(GetString(args, "group"), "group", false, &group);
+    }
+  } else if (method == "removeToastGroup") {
+    problem =
+        ValidateToastTag(GetString(args, "group"), "group", true, &group);
+  }
+  if (!problem.empty()) {
+    s.RecordError(method, problem);
+    result->Error("bad_args", problem);
+    return;
+  }
+
+  try {
+    if (!appnot::AppNotificationManager::IsSupported()) {
+      // The Remove*Async calls do nothing in an elevated process.
+      const std::string message =
+          "App notifications are not supported in this process (elevated)";
+      s.RecordError(method, message);
+      result->Error("unsupported", message);
+      return;
+    }
+  } catch (const winrt::hresult_error& e) {
+    s.RecordError("AppNotificationManager.IsSupported", ErrorText(e));
+    result->Error("unsupported", ErrorText(e));
+    return;
+  }
+
+  try {
+    auto manager = appnot::AppNotificationManager::Default();
+    wf::IAsyncAction operation{nullptr};
+    if (method == "removeToast") {
+      operation = group.empty()
+                      ? manager.RemoveByTagAsync(winrt::hstring(tag))
+                      : manager.RemoveByTagAndGroupAsync(winrt::hstring(tag),
+                                                         winrt::hstring(group));
+    } else if (method == "removeToastGroup") {
+      operation = manager.RemoveByGroupAsync(winrt::hstring(group));
+    } else {
+      operation = manager.RemoveAllAsync();
+    }
+
+    std::shared_ptr<flutter::MethodResult<EncodableValue>> shared_result =
+        std::move(result);
+    std::weak_ptr<MainThreadDispatcher> weak_dispatcher = dispatcher_;
+
+    // Runs on a thread-pool thread: read the outcome there, reply (and touch
+    // the plugin state) on the platform thread.
+    operation.Completed([this, method, shared_result, weak_dispatcher](
+                            const wf::IAsyncAction& op,
+                            wf::AsyncStatus status) {
+      std::function<void()> reply;
+      if (status == wf::AsyncStatus::Completed) {
+        reply = [shared_result]() { shared_result->Success(); };
+      } else {
+        HRESULT hr = E_FAIL;
+        try {
+          hr = op.ErrorCode();
+        } catch (...) {
+        }
+        if (status == wf::AsyncStatus::Canceled && SUCCEEDED(hr)) {
+          hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
+        }
+        std::string message = method + " failed: " + HResultToString(hr);
+        reply = [this, method, shared_result, message, hr]() {
+          impl_->RecordError(method, message);
+          shared_result->Error("toast_remove_failed", message,
+                               EncodableValue(EncodableMap{
+                                   {EncodableValue("hresult"),
+                                    EncodableValue(HResultToString(hr))},
+                               }));
+        };
+      }
+      if (auto dispatcher = weak_dispatcher.lock()) {
+        dispatcher->Post(std::move(reply));
+      }
+    });
+  } catch (const winrt::hresult_error& e) {
+    const std::string message = ErrorText(e);
+    s.RecordError(method, message);
+    if (result) {
+      result->Error("toast_remove_failed", message,
+                    EncodableValue(EncodableMap{
+                        {EncodableValue("hresult"),
+                         EncodableValue(HResultToString(e.code()))},
+                    }));
+    }
   }
 }
 

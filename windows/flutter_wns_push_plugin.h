@@ -57,6 +57,10 @@ class FlutterWnsPushPlugin : public flutter::Plugin {
   void SetToastIdentity(
       const flutter::EncodableMap& args,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  // removeToast, removeToastGroup and removeAllToasts.
+  void RemoveToasts(
+      const std::string& method, const flutter::EncodableMap& args,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
   flutter::EncodableMap Status() const;
 
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
