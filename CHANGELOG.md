@@ -1,3 +1,11 @@
+## 0.2.1
+
+* Docs: toast pushes, toast clicks (app running and app closed) and `setToastIdentity` are
+  now verified live on Windows 11 (unpackaged app, console session).
+* Troubleshooting: `createChannel` failing with `0x8007139F` right after the PC starts or
+  wakes, and hanging until a fresh sign-in when the Windows App Runtime was installed after
+  the user signed in.
+
 ## 0.2.0
 
 * New: `FlutterWnsPush.setToastIdentity(displayName:, iconPath:)` sets the app name and icon
