@@ -40,6 +40,11 @@ class FlutterWnsPush {
 
   /// What started this process: a normal launch, a toast click or (phase 2)
   /// a push.
+  ///
+  /// When a toast click started the process but toast registration failed
+  /// at start-up, the click cannot be read: the kind is
+  /// [WnsActivationKind.toast] with empty arguments, and the reason is in
+  /// [WnsStatus.lastError].
   static Future<WnsActivation> getInitialActivation() =>
       _platform.getInitialActivation();
 
@@ -109,8 +114,12 @@ class FlutterWnsPush {
   /// `PlatformException` with code `bad_args` for invalid arguments,
   /// `unsupported` when the Windows App Runtime is not available or the
   /// process runs elevated, and `toast_identity_failed` when Windows refuses
-  /// the registration (the default identity is then registered again). The
-  /// error is also kept in [WnsStatus.lastError].
+  /// the registration (the default identity is then registered again).
+  /// `toast_identity_failed` is also returned, with nothing changed, when the
+  /// process AppUserModelID was changed after the plugin loaded
+  /// (`SetCurrentProcessExplicitAppUserModelID`, for example by another
+  /// notification plugin): call this before that happens. The error is also
+  /// kept in [WnsStatus.lastError].
   static Future<bool> setToastIdentity({
     required String displayName,
     required String iconPath,

@@ -110,6 +110,35 @@ bool IsPackagedResult(long result);
 // bootstrapper) or "bootstrapper" (unpackaged, MddBootstrapInitialize2).
 const char* RuntimeModeName(bool packaged);
 
+// Whether `command_line` is that of a process that COM started for a toast
+// click: it contains "----AppNotificationActivated:", the argument that the
+// Windows App SDK writes into the toast activator's LocalServer32 entry and
+// looks for in AppNotificationManager (1.8).
+bool IsToastActivationCommandLine(std::wstring_view command_line);
+
+// Whether AppInstance::GetActivatedEventArgs() can be called. In a process
+// started for a toast click it waits for the click on an event that only a
+// successful AppNotificationManager::Register() creates; without one the
+// Windows App SDK (1.8) waits on a null handle and fail-fasts the process
+// (0xC0000409 in Microsoft.WindowsAppRuntime.dll). So: always for any other
+// command line, and for a toast click only when Register() succeeded.
+bool CanReadActivatedEventArgs(bool toast_registered,
+                               std::wstring_view command_line);
+
+// Whether the process's explicit AppUserModelID (from
+// GetCurrentProcessExplicitAppUserModelID, empty when none is set) is the
+// same as when the plugin registered for toasts. AppUserModelIDs are compared
+// without regard to case.
+//
+// The Windows App SDK (1.8) reads the AppUserModelID once, when the
+// AppNotificationManager is created, and shows every toast under it. A later
+// Register() reads it again. If the app (or another plugin) has called
+// SetCurrentProcessExplicitAppUserModelID in between, Register() writes the
+// name, icon and toast activator under the new ID, while the toasts and their
+// clicks stay with the old one.
+bool IsSameAppUserModelId(std::wstring_view at_registration,
+                          std::wstring_view now);
+
 }  // namespace flutter_wns_push
 
 #endif  // FLUTTER_PLUGIN_FLUTTER_WNS_PUSH_PLUGIN_UTILS_H_

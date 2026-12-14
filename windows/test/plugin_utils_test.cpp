@@ -581,5 +581,49 @@ TEST(ValidateToastTag, CountsUtf16CodeUnitsNotBytes) {
   EXPECT_NE(ValidateToastTag(&value, "group", false, nullptr), "");
 }
 
+// --- Toast activation -------------------------------------------------------
+
+constexpr wchar_t kToastClickCommandLine[] =
+    LR"("C:\Program Files\App\app.exe" ----AppNotificationActivated:)";
+
+TEST(IsToastActivationCommandLine, DetectsToastActivatorArgument) {
+  EXPECT_TRUE(IsToastActivationCommandLine(kToastClickCommandLine));
+  EXPECT_TRUE(IsToastActivationCommandLine(
+      L"app.exe ----AppNotificationActivated:extra"));
+}
+
+TEST(IsToastActivationCommandLine, IgnoresOtherCommandLines) {
+  EXPECT_FALSE(IsToastActivationCommandLine(L""));
+  EXPECT_FALSE(IsToastActivationCommandLine(LR"("C:\App\app.exe")"));
+  EXPECT_FALSE(IsToastActivationCommandLine(
+      L"app.exe ----WindowsAppRuntimePushServer:-Payload:\"x\""));
+  EXPECT_FALSE(IsToastActivationCommandLine(L"app.exe AppNotificationActivated"));
+}
+
+TEST(CanReadActivatedEventArgs, NormalLaunchIsAlwaysSafe) {
+  EXPECT_TRUE(CanReadActivatedEventArgs(true, LR"("C:\App\app.exe")"));
+  EXPECT_TRUE(CanReadActivatedEventArgs(false, LR"("C:\App\app.exe")"));
+}
+
+TEST(CanReadActivatedEventArgs, ToastClickNeedsRegistration) {
+  EXPECT_TRUE(CanReadActivatedEventArgs(true, kToastClickCommandLine));
+  EXPECT_FALSE(CanReadActivatedEventArgs(false, kToastClickCommandLine));
+}
+
+TEST(IsSameAppUserModelId, BothEmpty) {
+  EXPECT_TRUE(IsSameAppUserModelId(L"", L""));
+}
+
+TEST(IsSameAppUserModelId, IgnoresCase) {
+  EXPECT_TRUE(IsSameAppUserModelId(L"Vendor.App", L"vendor.app"));
+}
+
+TEST(IsSameAppUserModelId, DetectsChange) {
+  EXPECT_FALSE(IsSameAppUserModelId(L"", L"Vendor.App"));
+  EXPECT_FALSE(IsSameAppUserModelId(L"Vendor.App", L""));
+  EXPECT_FALSE(IsSameAppUserModelId(L"Vendor.App", L"Vendor.App2"));
+  EXPECT_FALSE(IsSameAppUserModelId(L"Vendor.App", L"Vendor.Apq"));
+}
+
 }  // namespace test
 }  // namespace flutter_wns_push

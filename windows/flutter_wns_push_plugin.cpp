@@ -6,6 +6,7 @@
 
 #include <appmodel.h>
 #include <MddBootstrap.h>
+#include <shobjidl_core.h>
 
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -90,6 +91,22 @@ void RegisterPush() {
   }
 }
 
+// The process's explicit AppUserModelID, empty when none is set. The Windows
+// App SDK uses it, when set, as the toast identity of an unpackaged app.
+std::wstring ExplicitAppUserModelId() {
+  PWSTR id = nullptr;
+  if (FAILED(::GetCurrentProcessExplicitAppUserModelID(&id)) || !id) {
+    return {};
+  }
+  std::wstring result(id);
+  ::CoTaskMemFree(id);
+  return result;
+}
+
+std::string AppUserModelIdText(const std::wstring& id) {
+  return id.empty() ? std::string("(none)") : "'" + WideToUtf8(id) + "'";
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -134,6 +151,9 @@ struct FlutterWnsPushPlugin::Impl {
   // Display name set by setToastIdentity, empty while the default identity
   // (from the exe) is registered.
   std::string toast_display_name;
+  // The process's explicit AppUserModelID when the AppNotificationManager was
+  // created (empty when none was set). Toasts are shown under it.
+  std::wstring toast_app_user_model_id;
   std::string last_error;
 
   winrt::event_token push_token{};
@@ -277,8 +297,17 @@ void FlutterWnsPushPlugin::Initialize() {
 
   // 3. App notifications (toasts). The handler must be attached before
   //    Register(). For an unpackaged app Register() adds the COM activator
-  //    and the per-user registry entries for toast clicks.
+  //    and the per-user registry entries for toast clicks. In an elevated
+  //    process Register() returns without registering anything.
   try {
+    if (!appnot::AppNotificationManager::IsSupported()) {
+      throw winrt::hresult_error(
+          E_ACCESSDENIED,
+          L"App notifications are not supported in this process (elevated)");
+    }
+    // The AppNotificationManager reads the AppUserModelID once, when the
+    // first Default() below creates it.
+    s.toast_app_user_model_id = ExplicitAppUserModelId();
     s.toast_token = appnot::AppNotificationManager::Default().NotificationInvoked(
         [this, weak_dispatcher](
             const auto&, const appnot::AppNotificationActivatedEventArgs& args) {
@@ -319,6 +348,21 @@ void FlutterWnsPushPlugin::Initialize() {
   // 5. Record what started the process. For a packaged app a push or a toast
   //    click can start a closed app (COM activators in the manifest); for an
   //    unpackaged app only a toast click on a closed app arrives here ("toast").
+  //    In a process started for a toast click, GetActivatedEventArgs() waits
+  //    for the click on an event that only a successful Register() creates;
+  //    without it the Windows App SDK fail-fasts the process (0xC0000409).
+  //    Register() fails, for example, with 0x80040154 when the Windows App
+  //    Runtime's Singleton package is not installed. The click cannot be read
+  //    then: report a toast start without arguments.
+  if (!CanReadActivatedEventArgs(s.toast_registered, ::GetCommandLineW())) {
+    s.RecordError("AppInstance.GetActivatedEventArgs",
+                  "not read: started by a toast click, but toasts are not "
+                  "registered (" +
+                      s.last_error + ")");
+    s.initial_activation = MakeToastActivation(
+        L"", UserInput{}, ActivationKindName(ActivationKind::kToast));
+    return;
+  }
   try {
     auto activated = lifecycle::AppInstance::GetCurrent().GetActivatedEventArgs();
     switch (activated.Kind()) {
@@ -598,6 +642,26 @@ void FlutterWnsPushPlugin::SetToastIdentity(
   } catch (const winrt::hresult_error& e) {
     s.RecordError("AppNotificationManager.IsSupported", ErrorText(e));
     result->Error("unsupported", ErrorText(e));
+    return;
+  }
+
+  // Toasts are shown under the AppUserModelID read when the plugin loaded. If
+  // the process has set another one since (SetCurrentProcessExplicitAppUserModelID,
+  // for example by another notification plugin), Register() would write the
+  // name, icon and toast activator under the new ID: the toasts would keep
+  // the old name, and clicks on them would no longer reach this process.
+  const std::wstring app_user_model_id = ExplicitAppUserModelId();
+  if (!IsSameAppUserModelId(s.toast_app_user_model_id, app_user_model_id)) {
+    const std::string message =
+        "The process AppUserModelID changed after the plugin registered for "
+        "toasts (from " +
+        AppUserModelIdText(s.toast_app_user_model_id) + " to " +
+        AppUserModelIdText(app_user_model_id) +
+        ", by SetCurrentProcessExplicitAppUserModelID). Toasts keep the "
+        "identity registered at start-up. Call setToastIdentity before the "
+        "AppUserModelID changes, or do not change it";
+    s.RecordError("setToastIdentity", message);
+    result->Error("toast_identity_failed", message);
     return;
   }
 
