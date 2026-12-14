@@ -48,11 +48,60 @@ Object ID on the registration's Overview page gives 403.
 | `onToastActivated` | Stream of toast click `arguments` strings. |
 | `onToastActivatedDetails` | The same with `userInput` (values of input fields). |
 | `showToast(...)` | Shows a local toast from `title`, `body` and `arguments`, or from full toast `xml`. |
+| `setToastIdentity(displayName:, iconPath:)` | Unpackaged apps only: sets the app name and icon shown on toasts. Returns `true` when applied, `false` in a packaged app (no-op). See [below](#toast-name-and-icon-unpackaged-apps). |
 | `getInitialActivation()` | What started the process: `launch`, `push` (with `payload`), `toast` (with `toast`), or `unknown`. |
 | `unregister()` | Closes the channel and unregisters the process. |
 
 Errors come back as `PlatformException`. Error events on the streams are delivered as stream
 errors; add `onError` or `handleError` to the listeners so that they do not go uncaught.
+
+## Toast name and icon (unpackaged apps)
+
+Every toast shows the name and icon of the app that sent it. A packaged app takes both from its
+manifest. An unpackaged app has no manifest, so when the plugin loads, the Windows App SDK takes
+them from:
+
+1. a Start menu shortcut to the exe, if Windows finds one (many installers create one), or
+2. the exe itself: the name is the exe's file name without `.exe`, with the first letter in
+   upper case (`my_app.exe` shows "My_app"), and the icon is the exe's icon resource
+   (`windows/runner/resources/app_icon.ico` in a Flutter app).
+
+If that is good enough, do nothing. A nicer exe file name (`BINARY_NAME` in
+`windows/CMakeLists.txt`) or an installer shortcut may already give the name you want. The
+`FileDescription` and `ProductName` in `Runner.rc` are **not** used for the toast name.
+
+Otherwise call `setToastIdentity` early, on every start, before the app shows a toast or
+receives a toast push:
+
+```dart
+import 'dart:io';
+
+Future<void> setToastName() async {
+  // An icon shipped as a Flutter asset sits next to the exe, under data\flutter_assets.
+  final exeDir = File(Platform.resolvedExecutable).parent.path;
+  final icon = '$exeDir\\data\\flutter_assets\\assets\\toast_icon.png';
+  await FlutterWnsPush.setToastIdentity(displayName: 'My App', iconPath: icon);
+}
+```
+
+- `displayName` must not be empty.
+- `iconPath` must be the **absolute** path of an existing `.png`, `.ico`, `.jpg` or `.bmp`
+  file. Windows reads the file when it shows a toast, so it must stay in place while the app is
+  installed: use a file in the app's install folder, not a temporary file. A square PNG (for
+  example 256 x 256) gives the sharpest result.
+- The call replaces the registration that the plugin made at startup (`Unregister()`, then
+  `Register(displayName, iconUri)` of the Windows App SDK). Toast clicks keep arriving on
+  `onToastActivated`.
+- It lasts for this run only: at the next start the plugin registers the default identity
+  again, so call it on every start. Toasts already in the notification center keep the name
+  they were shown with.
+- In a packaged app it does nothing and returns `false`: the name and icon come from the
+  manifest (`uap:VisualElements`).
+- Errors come back as `PlatformException`: `bad_args` (empty name, relative path, missing
+  file, unsupported format), `unsupported` (no Windows App Runtime, or the process runs
+  elevated), `toast_identity_failed` (Windows refused; the plugin then registers the default
+  identity again, so toasts keep working). The message is also in `getStatus().lastError`, and
+  `getStatus().toastDisplayName` shows the name in use (empty for the default).
 
 ## Renewal
 
