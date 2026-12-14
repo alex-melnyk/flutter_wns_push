@@ -47,13 +47,57 @@ Object ID on the registration's Overview page gives 403.
 | `onRawMessage` | Stream of raw payloads (decoded as UTF-8; invalid bytes become U+FFFD) while the app runs. |
 | `onToastActivated` | Stream of toast click `arguments` strings. |
 | `onToastActivatedDetails` | The same with `userInput` (values of input fields). |
-| `showToast(...)` | Shows a local toast from `title`, `body` and `arguments`, or from full toast `xml`. |
+| `showToast(...)` | Shows a local toast from `title`, `body` and `arguments`, or from full toast `xml`. Optional `tag` and `group` name it, so it can be replaced or removed later. See [below](#replacing-and-removing-toasts). |
+| `removeToast(tag:, group:)` | Removes this app's toasts with `tag` (in `group`, when given) from the notification center. |
+| `removeToastGroup(group)` | Removes this app's toasts in `group`. |
+| `removeAllToasts()` | Removes all of this app's toasts. |
 | `setToastIdentity(displayName:, iconPath:)` | Unpackaged apps only: sets the app name and icon shown on toasts. Returns `true` when applied, `false` in a packaged app (no-op). See [below](#toast-name-and-icon-unpackaged-apps). |
 | `getInitialActivation()` | What started the process: `launch`, `push` (with `payload`), `toast` (with `toast`), or `unknown`. |
 | `unregister()` | Closes the current channel (WNS stops accepting pushes for its URI). The app stays registered for push, so `createChannel` works again in the same process. |
 
 Errors come back as `PlatformException`. Error events on the streams are delivered as stream
 errors; add `onError` or `handleError` to the listeners so that they do not go uncaught.
+
+## Replacing and removing toasts
+
+A toast stays in the notification center until the user dismisses it. An app that shows its
+own local toasts often wants to take one back, for example once the user has read its content
+in the app, or to clear all of them when the user signs out. Give the toast a `tag`, and
+optionally a `group`, when you show it:
+
+```dart
+// One toast per conversation: a new message replaces the previous toast.
+await FlutterWnsPush.showToast(
+  title: 'Anna',
+  body: 'See you at 5',
+  arguments: 'conversation=42',
+  tag: 'conversation-42',
+  group: 'messages',
+);
+
+// The user opened the conversation in the app.
+await FlutterWnsPush.removeToast(tag: 'conversation-42', group: 'messages');
+
+// Remove every toast in a group, or all of this app's toasts (for example on sign-out).
+await FlutterWnsPush.removeToastGroup('messages');
+await FlutterWnsPush.removeAllToasts();
+```
+
+- A new toast with the same `tag` and `group` as one already shown replaces it.
+- `removeToast` without `group` removes the toasts with that tag in any group.
+- Clicks on a tagged toast arrive as usual: on `onToastActivated` while the app runs, and in
+  `getInitialActivation()` when the click started the app.
+- `tag` and `group` must not be empty and can be at most 64 characters each (UTF-16 code
+  units, that is `String.length` in Dart). Longer values fail with `bad_args` instead of being
+  cut, so that a later `removeToast` with the same value still matches.
+- The calls only remove this app's own toasts. A call that matches no toast completes
+  normally.
+- The remove calls run in the background in Windows; the `Future` completes when Windows has
+  removed the toasts.
+- Errors come back as `PlatformException`: `bad_args` (empty or too long `tag` or `group`),
+  `unsupported` (no Windows App Runtime, or the process runs elevated: Windows does not show or
+  remove toasts for an elevated app), `toast_remove_failed` (Windows refused; the HRESULT is in
+  `details['hresult']`). The message is also in `getStatus().lastError`.
 
 ## Toast name and icon (unpackaged apps)
 

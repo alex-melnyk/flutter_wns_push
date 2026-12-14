@@ -32,6 +32,8 @@ and the last error. HRESULT values are shown as `0x%08X`.
 | `setToastIdentity` fails with `toast_identity_failed` | Windows refused the registration; the plugin registered the default identity again | Read the HRESULT in the message or `getStatus().lastError`. |
 | `setToastIdentity` returns `false` | The app is packaged; the name and icon come from the manifest | Change `DisplayName` and the logos in the manifest. |
 | A toast shows the old name or icon after `setToastIdentity` | It was shown before the call, or Windows cached the icon | Call it before the first toast. Toasts already shown keep their name. |
+| `showToast` or `removeToast` fails with `bad_args` | `tag` or `group` is empty or longer than 64 characters (UTF-16 code units) | Use a short stable ID, for example a hash of a longer key. |
+| `removeToast` completes but the toast stays | The tag or group differs from the one used in `showToast`, or the toast was shown without a tag | Pass exactly the same `tag` and `group`. Remove a toast shown with only a `group` with `removeToastGroup`, and one shown with neither with `removeAllToasts`. |
 | `onRawMessage` shows garbled text | The payload is not UTF-8 | Send UTF-8 text such as JSON. |
 | The integration test does not run in CI | It needs Windows App Runtime 1.8 and a WNS connection, which the hosted runner may lack | Run `flutter test integration_test -d windows` in `example/` on a PC with the runtime. |
 | `flutter build windows` fails to download the SDK | No internet on the first build | Pass `-DWNS_WINAPPSDK_FOUNDATION_DIR=<folder>` (see [setup](setup.md)). |
