@@ -1,17 +1,18 @@
 #include "flutter_wns_push_plugin.h"
 
+#include "classic_toast.h"
 #include "plugin_utils.h"
 
 #include <windows.h>
 
 #include <appmodel.h>
 #include <MddBootstrap.h>
-#include <shobjidl_core.h>
 
+#include <winrt/Windows.Data.Xml.Dom.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.UI.Notifications.h>
 #include <winrt/Microsoft.Windows.AppLifecycle.h>
-#include <winrt/Microsoft.Windows.AppNotifications.h>
 #include <winrt/Microsoft.Windows.PushNotifications.h>
 
 #include <flutter/event_stream_handler_functions.h>
@@ -20,6 +21,7 @@
 #include <chrono>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 
 namespace flutter_wns_push {
@@ -31,8 +33,9 @@ using flutter::EncodableMap;
 using flutter::EncodableValue;
 
 namespace wf = winrt::Windows::Foundation;
+namespace xml = winrt::Windows::Data::Xml::Dom;
+namespace toasts = winrt::Windows::UI::Notifications;
 namespace lifecycle = winrt::Microsoft::Windows::AppLifecycle;
-namespace appnot = winrt::Microsoft::Windows::AppNotifications;
 namespace push = winrt::Microsoft::Windows::PushNotifications;
 
 constexpr char kMethodChannel[] = "flutter_wns_push";
@@ -51,17 +54,6 @@ int64_t ToUnixMillis(const wf::DateTime& time) {
 
 EncodableValue PayloadToValue(const winrt::com_array<uint8_t>& payload) {
   return flutter_wns_push::PayloadToValue(payload.data(), payload.size());
-}
-
-EncodableMap ToastActivationToMap(
-    const appnot::AppNotificationActivatedEventArgs& args,
-    const char* kind = nullptr) {
-  UserInput user_input;
-  for (const auto& pair : args.UserInput()) {
-    user_input.emplace_back(std::wstring(pair.Key()),
-                            std::wstring(pair.Value()));
-  }
-  return MakeToastActivation(args.Argument(), user_input, kind);
 }
 
 const char* ChannelStatusName(push::PushNotificationChannelStatus status) {
@@ -89,22 +81,6 @@ void RegisterPush() {
       throw;
     }
   }
-}
-
-// The process's explicit AppUserModelID, empty when none is set. The Windows
-// App SDK uses it, when set, as the toast identity of an unpackaged app.
-std::wstring ExplicitAppUserModelId() {
-  PWSTR id = nullptr;
-  if (FAILED(::GetCurrentProcessExplicitAppUserModelID(&id)) || !id) {
-    return {};
-  }
-  std::wstring result(id);
-  ::CoTaskMemFree(id);
-  return result;
-}
-
-std::string AppUserModelIdText(const std::wstring& id) {
-  return id.empty() ? std::string("(none)") : "'" + WideToUtf8(id) + "'";
 }
 
 }  // namespace
@@ -135,10 +111,12 @@ void EventForwarder::Send(EncodableValue event) {
   pending_.push_back(std::move(event));
 }
 
+
 // ---------------------------------------------------------------------------
-// Plugin state that touches the Windows App SDK.
+// Plugin state.
 
 struct FlutterWnsPushPlugin::Impl {
+  // --- Windows App SDK (push) ---
   HRESULT bootstrap_hr = E_PENDING;
   bool bootstrapped = false;
   bool runtime_dll_loaded = false;
@@ -147,21 +125,29 @@ struct FlutterWnsPushPlugin::Impl {
   std::string package_family_name;
   bool push_supported = false;
   bool push_registered = false;
-  bool toast_registered = false;
-  // Display name set by setToastIdentity, empty while the default identity
-  // (from the exe) is registered.
-  std::string toast_display_name;
-  // The process's explicit AppUserModelID when the AppNotificationManager was
-  // created (empty when none was set). Toasts are shown under it.
-  std::wstring toast_app_user_model_id;
-  std::string last_error;
-
   winrt::event_token push_token{};
-  winrt::event_token toast_token{};
   push::PushNotificationChannel channel{nullptr};
 
-  // What started the process (launch, push or toast click).
+  // --- Toasts (classic Windows.UI.Notifications, no runtime needed) ---
+  ToastBackend toast_backend = ToastBackend::kNone;
+  // The AppUserModelID that toasts are shown and removed under.
+  std::wstring app_user_model_id;
+  // "{...}" of the toast activator, empty when unknown.
+  std::wstring toast_activator_clsid;
+  ToastActivator toast_activator;
+  // Display name set by setToastIdentity in this run, empty otherwise.
+  std::string toast_display_name;
+
+  // --- What started the process ---
   EncodableMap initial_activation;
+  // COM started the process for a toast click; until the click arrives (or
+  // the timeout), getInitialActivation() replies later.
+  bool toast_cold_start = false;
+  bool initial_activation_ready = false;
+  std::vector<std::unique_ptr<flutter::MethodResult<EncodableValue>>>
+      pending_initial_results;
+
+  std::string last_error;
 
   void RecordError(const std::string& where, const std::string& what) {
     last_error = where + ": " + what;
@@ -219,16 +205,13 @@ FlutterWnsPushPlugin::FlutterWnsPushPlugin()
 FlutterWnsPushPlugin::~FlutterWnsPushPlugin() {
   // Stop delivering callbacks first: anything posted after this is dropped.
   dispatcher_->Shutdown();
+  impl_->toast_activator.Revoke();
 
   if (impl_->bootstrapped) {
     try {
       if (impl_->push_supported && impl_->push_token.value != 0) {
         push::PushNotificationManager::Default().PushReceived(
             impl_->push_token);
-      }
-      if (impl_->toast_token.value != 0) {
-        appnot::AppNotificationManager::Default().NotificationInvoked(
-            impl_->toast_token);
       }
     } catch (...) {
     }
@@ -260,6 +243,142 @@ void FlutterWnsPushPlugin::Initialize() {
     }
   }
 
+  // 1. Toasts first: the toast activator must be registered as early as
+  //    possible, because in a process that COM started for a toast click,
+  //    COM waits for it to deliver the click.
+  s.toast_cold_start = IsToastActivationCommandLine(::GetCommandLineW());
+  InitializeToasts();
+
+  // 2. What started the process. A toast click arrives through the activator
+  //    (see OnToastActivated); a timer bounds the wait for it.
+  if (s.toast_cold_start) {
+    std::weak_ptr<MainThreadDispatcher> weak_dispatcher = dispatcher_;
+    std::thread([this, weak_dispatcher]() {
+      ::Sleep(kToastColdStartTimeoutMs);
+      if (auto dispatcher = weak_dispatcher.lock()) {
+        dispatcher->Post([this]() {
+          if (!impl_->initial_activation_ready) {
+            impl_->RecordError(
+                "getInitialActivation",
+                "started for a toast click, but Windows did not deliver the "
+                "click within " +
+                    std::to_string(kToastColdStartTimeoutMs) +
+                    " ms (toast activator: " +
+                    (impl_->toast_activator.registered() ? "registered"
+                                                         : "not registered") +
+                    ")");
+            ResolveInitialActivation(MakeToastActivation(
+                L"", UserInput{}, ActivationKindName(ActivationKind::kToast)));
+          }
+        });
+      }
+    }).detach();
+  }
+
+  // 3. Push: Windows App SDK. Toasts above do not depend on it.
+  InitializePush();
+
+  if (!s.toast_cold_start) {
+    ResolveInitialActivation(ReadPushActivation());
+  }
+}
+
+void FlutterWnsPushPlugin::InitializeToasts() {
+  Impl& s = *impl_;
+  std::string error;
+  bool identity_registered = false;
+  const std::wstring exe_path = CurrentExePath();
+
+  if (s.packaged) {
+    // Name, icon and the toast activator come from the package manifest.
+    s.app_user_model_id = PackagedAppUserModelId();
+    s.toast_activator_clsid = PackagedToastActivatorClsid();
+    identity_registered = !s.app_user_model_id.empty();
+    if (!identity_registered) {
+      error = "GetCurrentApplicationUserModelId failed";
+    } else if (s.toast_activator_clsid.empty()) {
+      s.RecordError("toast activator",
+                    "the package manifest has no ToastActivatorCLSID: toast "
+                    "clicks do not reach the app");
+    }
+  } else {
+    s.app_user_model_id = ResolveUnpackagedAppUserModelId(exe_path, &error);
+    if (!s.app_user_model_id.empty()) {
+      s.toast_activator_clsid =
+          GuidToString(ToastActivatorClsid(s.app_user_model_id));
+      ToastRegistryState current =
+          ReadToastRegistry(s.app_user_model_id, s.toast_activator_clsid);
+      ToastRegistryTarget target;
+      target.display_name = DefaultToastDisplayName(exe_path);
+      if (!(current.icon_uri && current.icon_exists)) {
+        target.icon_uri = EnsureDefaultToastIcon(exe_path, s.app_user_model_id);
+      }
+      target.custom_activator = s.toast_activator_clsid;
+      target.local_server = MakeToastActivatorCommand(exe_path);
+      error = WriteToastRegistry(s.app_user_model_id, s.toast_activator_clsid,
+                                 PlanToastRegistryWrites(current, target));
+      identity_registered = error.empty();
+    }
+  }
+  if (!error.empty()) {
+    s.RecordError("toast identity", error);
+  }
+
+  // Classic toasts work wherever Windows.UI.Notifications does.
+  s.toast_backend =
+      SelectToastBackend(!s.app_user_model_id.empty(), identity_registered);
+
+  GUID clsid{};
+  if (!s.toast_activator_clsid.empty() &&
+      ParseGuid(WideToUtf8(s.toast_activator_clsid), &clsid)) {
+    std::weak_ptr<MainThreadDispatcher> weak_dispatcher = dispatcher_;
+    const HRESULT hr = s.toast_activator.Register(
+        clsid, [this, weak_dispatcher](std::wstring arguments,
+                                       UserInput user_input) {
+          // A COM thread: hand the click to the platform thread.
+          if (auto dispatcher = weak_dispatcher.lock()) {
+            dispatcher->Post([this, arguments = std::move(arguments),
+                              user_input = std::move(user_input)]() {
+              OnToastActivated(arguments, user_input);
+            });
+          }
+        });
+    if (FAILED(hr)) {
+      s.RecordError("CoRegisterClassObject(toast activator)",
+                    HResultToString(hr));
+    }
+  }
+}
+
+void FlutterWnsPushPlugin::OnToastActivated(const std::wstring& arguments,
+                                            const UserInput& user_input) {
+  Impl& s = *impl_;
+  if (s.toast_cold_start && !s.initial_activation_ready) {
+    // The click that started the process.
+    ResolveInitialActivation(MakeToastActivation(
+        arguments, user_input, ActivationKindName(ActivationKind::kToast)));
+    return;
+  }
+  toast_events_.Send(EncodableValue(MakeToastActivation(arguments, user_input)));
+}
+
+void FlutterWnsPushPlugin::ResolveInitialActivation(EncodableMap activation) {
+  Impl& s = *impl_;
+  if (s.initial_activation_ready) {
+    return;
+  }
+  s.initial_activation = std::move(activation);
+  s.initial_activation_ready = true;
+  auto pending = std::move(s.pending_initial_results);
+  s.pending_initial_results.clear();
+  for (auto& result : pending) {
+    result->Success(EncodableValue(s.initial_activation));
+  }
+}
+
+void FlutterWnsPushPlugin::InitializePush() {
+  Impl& s = *impl_;
+
   if (s.packaged) {
     // Packaged: the app's manifest declares the Windows App Runtime framework
     // dependency, so the runtime is already in the package graph. Do not call
@@ -267,9 +386,9 @@ void FlutterWnsPushPlugin::Initialize() {
     s.bootstrap_hr = S_OK;
     s.bootstrapped = true;
   } else {
-    // 1. Unpackaged: bootstrap the Windows App Runtime for this process. Any
-    //    installed runtime of the same major.minor release is accepted
-    //    (minVersion 0).
+    // Unpackaged: bootstrap the Windows App Runtime for this process. Any
+    // installed runtime of the same major.minor release is accepted
+    // (minVersion 0). Without it push is unsupported; toasts still work.
     PACKAGE_VERSION min_version{};
     s.bootstrap_hr = ::MddBootstrapInitialize2(
         WNS_WINAPPSDK_MAJOR_MINOR, L"", min_version,
@@ -280,10 +399,9 @@ void FlutterWnsPushPlugin::Initialize() {
     }
     s.bootstrapped = true;
 
-    // 2. Load the runtime DLL from the framework package. This is what the
-    //    SDK's UndockedRegFreeWinRT auto-initializer does: it enables
-    //    activation of the Microsoft.Windows.* runtime classes in an
-    //    unpackaged process.
+    // Load the runtime DLL from the framework package. This is what the SDK's
+    // UndockedRegFreeWinRT auto-initializer does: it enables activation of
+    // the Microsoft.Windows.* runtime classes in an unpackaged process.
     s.runtime_dll_loaded =
         ::LoadLibraryExW(L"Microsoft.WindowsAppRuntime.dll", nullptr, 0) !=
         nullptr;
@@ -293,38 +411,10 @@ void FlutterWnsPushPlugin::Initialize() {
     }
   }
 
+  // PushReceived must be attached before Register(). AppNotificationManager
+  // is not used: its Register() would replace the toast activator
+  // (CustomActivator) with the Windows App SDK's own.
   std::weak_ptr<MainThreadDispatcher> weak_dispatcher = dispatcher_;
-
-  // 3. App notifications (toasts). The handler must be attached before
-  //    Register(). For an unpackaged app Register() adds the COM activator
-  //    and the per-user registry entries for toast clicks. In an elevated
-  //    process Register() returns without registering anything.
-  try {
-    if (!appnot::AppNotificationManager::IsSupported()) {
-      throw winrt::hresult_error(
-          E_ACCESSDENIED,
-          L"App notifications are not supported in this process (for example, elevated)");
-    }
-    // The AppNotificationManager reads the AppUserModelID once, when the
-    // first Default() below creates it.
-    s.toast_app_user_model_id = ExplicitAppUserModelId();
-    s.toast_token = appnot::AppNotificationManager::Default().NotificationInvoked(
-        [this, weak_dispatcher](
-            const auto&, const appnot::AppNotificationActivatedEventArgs& args) {
-          EncodableMap event = ToastActivationToMap(args);
-          if (auto dispatcher = weak_dispatcher.lock()) {
-            dispatcher->Post([this, event = std::move(event)]() mutable {
-              toast_events_.Send(EncodableValue(std::move(event)));
-            });
-          }
-        });
-    appnot::AppNotificationManager::Default().Register();
-    s.toast_registered = true;
-  } catch (const winrt::hresult_error& e) {
-    s.RecordError("AppNotificationManager.Register", ErrorText(e));
-  }
-
-  // 4. Push notifications. PushReceived must be attached before Register().
   try {
     s.push_supported = push::PushNotificationManager::IsSupported();
     if (s.push_supported) {
@@ -340,54 +430,34 @@ void FlutterWnsPushPlugin::Initialize() {
           });
       RegisterPush();
       s.push_registered = true;
+    } else {
+      s.RecordError("PushNotificationManager.IsSupported",
+                    "push notifications are not supported in this process");
     }
   } catch (const winrt::hresult_error& e) {
     s.RecordError("PushNotificationManager.Register", ErrorText(e));
   }
+}
 
-  // 5. Record what started the process. For a packaged app a push or a toast
-  //    click can start a closed app (COM activators in the manifest); for an
-  //    unpackaged app only a toast click on a closed app arrives here ("toast").
-  //    In a process started for a toast click, GetActivatedEventArgs() waits
-  //    for the click on an event that only a successful Register() creates;
-  //    without it the Windows App SDK fail-fasts the process (0xC0000409).
-  //    Register() fails, for example, with 0x80040154 when the Windows App
-  //    Runtime's Singleton package is not installed. The click cannot be read
-  //    then: report a toast start without arguments.
-  if (!CanReadActivatedEventArgs(s.toast_registered, ::GetCommandLineW())) {
-    s.RecordError("AppInstance.GetActivatedEventArgs",
-                  "not read: started by a toast click, but toasts are not "
-                  "registered (" +
-                      s.last_error + ")");
-    s.initial_activation = MakeToastActivation(
-        L"", UserInput{}, ActivationKindName(ActivationKind::kToast));
-    return;
+EncodableMap FlutterWnsPushPlugin::ReadPushActivation() {
+  Impl& s = *impl_;
+  // Only a packaged app can be started by a push (COM activator in the
+  // manifest). Toast starts never get here (see CanReadActivatedEventArgs).
+  if (!s.bootstrapped ||
+      !CanReadActivatedEventArgs(::GetCommandLineW())) {
+    return MakeActivation(ActivationKindName(ActivationKind::kLaunch));
   }
   try {
     auto activated = lifecycle::AppInstance::GetCurrent().GetActivatedEventArgs();
-    switch (activated.Kind()) {
-      case lifecycle::ExtendedActivationKind::Push: {
-        auto args = activated.Data().as<push::PushNotificationReceivedEventArgs>();
-        auto payload = args.Payload();
-        s.initial_activation =
-            MakePushActivation(payload.data(), payload.size());
-        break;
-      }
-      case lifecycle::ExtendedActivationKind::AppNotification: {
-        auto args =
-            activated.Data().as<appnot::AppNotificationActivatedEventArgs>();
-        s.initial_activation = ToastActivationToMap(
-            args, ActivationKindName(ActivationKind::kToast));
-        break;
-      }
-      default:
-        s.initial_activation =
-            MakeActivation(ActivationKindName(ActivationKind::kLaunch));
-        break;
+    if (activated.Kind() == lifecycle::ExtendedActivationKind::Push) {
+      auto args = activated.Data().as<push::PushNotificationReceivedEventArgs>();
+      auto payload = args.Payload();
+      return MakePushActivation(payload.data(), payload.size());
     }
+    return MakeActivation(ActivationKindName(ActivationKind::kLaunch));
   } catch (const winrt::hresult_error& e) {
     s.RecordError("AppInstance.GetActivatedEventArgs", ErrorText(e));
-    s.initial_activation = MakeActivation("unknown");
+    return MakeActivation("unknown");
   }
 }
 
@@ -407,7 +477,16 @@ EncodableMap FlutterWnsPushPlugin::Status() const {
       {EncodableValue("runtimeLoaded"), EncodableValue(s.runtime_dll_loaded)},
       {EncodableValue("pushSupported"), EncodableValue(s.push_supported)},
       {EncodableValue("pushRegistered"), EncodableValue(s.push_registered)},
-      {EncodableValue("toastRegistered"), EncodableValue(s.toast_registered)},
+      {EncodableValue("toastBackend"),
+       EncodableValue(ToastBackendName(s.toast_backend))},
+      {EncodableValue("toastRegistered"),
+       EncodableValue(s.toast_backend != ToastBackend::kNone)},
+      {EncodableValue("appUserModelId"),
+       EncodableValue(WideToUtf8(s.app_user_model_id))},
+      {EncodableValue("toastActivatorClsid"),
+       EncodableValue(WideToUtf8(s.toast_activator_clsid))},
+      {EncodableValue("toastActivatorRegistered"),
+       EncodableValue(s.toast_activator.registered())},
       {EncodableValue("toastDisplayName"),
        EncodableValue(s.toast_display_name)},
       {EncodableValue("hasChannel"), EncodableValue(s.channel != nullptr)},
@@ -453,7 +532,13 @@ void FlutterWnsPushPlugin::HandleMethodCall(
       result->Error("unregister_failed", ErrorText(e));
     }
   } else if (method == "getInitialActivation") {
-    result->Success(EncodableValue(s.initial_activation));
+    if (s.initial_activation_ready) {
+      result->Success(EncodableValue(s.initial_activation));
+    } else {
+      // Started for a toast click that COM has not delivered yet: reply when
+      // it arrives or when the timeout set at start-up fires.
+      s.pending_initial_results.push_back(std::move(result));
+    }
   } else if (method == "showToast") {
     if (!args) {
       result->Error("bad_args", "arguments map is required");
@@ -564,12 +649,24 @@ void FlutterWnsPushPlugin::CreateChannel(
   }
 }
 
+bool FlutterWnsPushPlugin::ToastsAvailable(
+    std::unique_ptr<flutter::MethodResult<EncodableValue>>& result) {
+  Impl& s = *impl_;
+  if (s.toast_backend != ToastBackend::kNone) {
+    return true;
+  }
+  const std::string message =
+      "Toasts are not available in this process (toastBackend none): " +
+      s.last_error;
+  result->Error("unsupported", message);
+  return false;
+}
+
 void FlutterWnsPushPlugin::ShowToast(
     const EncodableMap& args,
     std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
-  if (!impl_->bootstrapped) {
-    result->Error("unsupported", "Windows App Runtime is not available: " +
-                                     impl_->last_error);
+  Impl& s = *impl_;
+  if (!ToastsAvailable(result)) {
     return;
   }
   std::wstring tag;
@@ -581,13 +678,15 @@ void FlutterWnsPushPlugin::ShowToast(
         ValidateToastTag(GetString(args, "group"), "group", false, &group);
   }
   if (!problem.empty()) {
-    impl_->RecordError("showToast", problem);
+    s.RecordError("showToast", problem);
     result->Error("bad_args", problem);
     return;
   }
-  const std::string xml = BuildToastXml(args);
+  const std::string toast_xml = BuildToastXml(args);
   try {
-    appnot::AppNotification notification(winrt::to_hstring(xml));
+    xml::XmlDocument document;
+    document.LoadXml(winrt::to_hstring(toast_xml));
+    toasts::ToastNotification notification(document);
     // A toast with the same tag and group as one already shown replaces it.
     if (!tag.empty()) {
       notification.Tag(winrt::hstring(tag));
@@ -595,9 +694,12 @@ void FlutterWnsPushPlugin::ShowToast(
     if (!group.empty()) {
       notification.Group(winrt::hstring(group));
     }
-    appnot::AppNotificationManager::Default().Show(notification);
+    toasts::ToastNotificationManager::CreateToastNotifier(
+        winrt::hstring(s.app_user_model_id))
+        .Show(notification);
     result->Success();
   } catch (const winrt::hresult_error& e) {
+    s.RecordError("showToast", ErrorText(e));
     result->Error("toast_failed", ErrorText(e));
   }
 }
@@ -606,13 +708,8 @@ void FlutterWnsPushPlugin::SetToastIdentity(
     const EncodableMap& args,
     std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
   Impl& s = *impl_;
-  if (!s.bootstrapped) {
-    result->Error("unsupported",
-                  "Windows App Runtime is not available: " + s.last_error);
-    return;
-  }
-  // A packaged app takes its toast name and icon from the package manifest,
-  // and Register(displayName, iconUri) throws for it: nothing to do.
+  // A packaged app takes its toast name and icon from the package manifest:
+  // nothing to do.
   if (s.packaged) {
     result->Success(EncodableValue(false));
     return;
@@ -629,83 +726,43 @@ void FlutterWnsPushPlugin::SetToastIdentity(
     result->Error("bad_args", problem);
     return;
   }
-
-  try {
-    if (!appnot::AppNotificationManager::IsSupported()) {
-      // Register() does nothing in an elevated process.
-      const std::string message =
-          "App notifications are not supported in this process (for example, elevated)";
-      s.RecordError("setToastIdentity", message);
-      result->Error("unsupported", message);
-      return;
-    }
-  } catch (const winrt::hresult_error& e) {
-    s.RecordError("AppNotificationManager.IsSupported", ErrorText(e));
-    result->Error("unsupported", ErrorText(e));
-    return;
-  }
-
-  // Toasts are shown under the AppUserModelID read when the plugin loaded. If
-  // the process has set another one since (SetCurrentProcessExplicitAppUserModelID,
-  // for example by another notification plugin), Register() would write the
-  // name, icon and toast activator under the new ID: the toasts would keep
-  // the old name, and clicks on them would no longer reach this process.
-  const std::wstring app_user_model_id = ExplicitAppUserModelId();
-  if (!IsSameAppUserModelId(s.toast_app_user_model_id, app_user_model_id)) {
+  if (s.app_user_model_id.empty()) {
     const std::string message =
-        "The process AppUserModelID changed after the plugin registered for "
-        "toasts (from " +
-        AppUserModelIdText(s.toast_app_user_model_id) + " to " +
-        AppUserModelIdText(app_user_model_id) +
-        ", by SetCurrentProcessExplicitAppUserModelID). Toasts keep the "
-        "identity registered at start-up. Call setToastIdentity before the "
-        "AppUserModelID changes, or do not change it";
-    s.RecordError("setToastIdentity", message);
-    result->Error("toast_identity_failed", message);
+        "No AppUserModelID to register the name under: " + s.last_error;
+    result->Error("unsupported", message);
     return;
   }
 
-  auto manager = appnot::AppNotificationManager::Default();
-  try {
-    // Register() a second time throws: drop the registration made at startup
-    // (or by an earlier call) first. The NotificationInvoked handler stays
-    // attached, so toast clicks still reach this process.
-    if (s.toast_registered) {
-      manager.Unregister();
-      s.toast_registered = false;
-    }
-    // The SDK reads the icon from Uri.RawUri as a file path, so the Uri is
-    // built from the plain path, not from a file:/// URI.
-    manager.Register(winrt::to_hstring(*display_name),
-                     wf::Uri(winrt::hstring(icon_path)));
-    s.toast_registered = true;
-    s.toast_display_name = *display_name;
-    result->Success(EncodableValue(true));
-  } catch (const winrt::hresult_error& e) {
-    std::string message = ErrorText(e);
-    if (!s.toast_registered) {
-      // Keep toasts working with the default identity.
-      try {
-        manager.Register();
-        s.toast_registered = true;
-        s.toast_display_name.clear();
-      } catch (const winrt::hresult_error& restore) {
-        message += "; default Register() also failed: " + ErrorText(restore);
-      }
-    }
-    s.RecordError("AppNotificationManager.Register(displayName, iconUri)",
-                  message);
-    result->Error("toast_identity_failed", message);
+  // Writes DisplayName and IconUri under the AppUserModelID the toasts use,
+  // when they differ. CustomActivator and LocalServer32 are checked again.
+  ToastRegistryState current =
+      ReadToastRegistry(s.app_user_model_id, s.toast_activator_clsid);
+  ToastRegistryTarget target;
+  target.display_name = Utf8ToWide(*display_name);
+  target.icon_uri = icon_path;
+  target.custom_activator = s.toast_activator_clsid;
+  target.local_server = MakeToastActivatorCommand(CurrentExePath());
+  target.replace_identity = true;
+  const std::string error =
+      WriteToastRegistry(s.app_user_model_id, s.toast_activator_clsid,
+                         PlanToastRegistryWrites(current, target));
+  if (!error.empty()) {
+    s.RecordError("setToastIdentity", error);
+    result->Error("toast_identity_failed", error);
+    return;
   }
+  s.toast_display_name = *display_name;
+  if (s.toast_backend == ToastBackend::kNone) {
+    s.toast_backend = SelectToastBackend(true, true);
+  }
+  result->Success(EncodableValue(true));
 }
 
 void FlutterWnsPushPlugin::RemoveToasts(
     const std::string& method, const EncodableMap& args,
     std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
   Impl& s = *impl_;
-  if (!s.bootstrapped) {
-    result->Error("unsupported",
-                  "Windows App Runtime is not available: " + s.last_error);
+  if (!ToastsAvailable(result)) {
     return;
   }
 
@@ -729,79 +786,35 @@ void FlutterWnsPushPlugin::RemoveToasts(
   }
 
   try {
-    if (!appnot::AppNotificationManager::IsSupported()) {
-      // The Remove*Async calls do nothing in an elevated process.
-      const std::string message =
-          "App notifications are not supported in this process (for example, elevated)";
-      s.RecordError(method, message);
-      result->Error("unsupported", message);
-      return;
-    }
-  } catch (const winrt::hresult_error& e) {
-    s.RecordError("AppNotificationManager.IsSupported", ErrorText(e));
-    result->Error("unsupported", ErrorText(e));
-    return;
-  }
-
-  try {
-    auto manager = appnot::AppNotificationManager::Default();
-    wf::IAsyncAction operation{nullptr};
+    const winrt::hstring app_id(s.app_user_model_id);
+    auto history = toasts::ToastNotificationManager::History();
     if (method == "removeToast") {
-      operation = group.empty()
-                      ? manager.RemoveByTagAsync(winrt::hstring(tag))
-                      : manager.RemoveByTagAndGroupAsync(winrt::hstring(tag),
-                                                         winrt::hstring(group));
-    } else if (method == "removeToastGroup") {
-      operation = manager.RemoveByGroupAsync(winrt::hstring(group));
-    } else {
-      operation = manager.RemoveAllAsync();
-    }
-
-    std::shared_ptr<flutter::MethodResult<EncodableValue>> shared_result =
-        std::move(result);
-    std::weak_ptr<MainThreadDispatcher> weak_dispatcher = dispatcher_;
-
-    // Runs on a thread-pool thread: read the outcome there, reply (and touch
-    // the plugin state) on the platform thread.
-    operation.Completed([this, method, shared_result, weak_dispatcher](
-                            const wf::IAsyncAction& op,
-                            wf::AsyncStatus status) {
-      std::function<void()> reply;
-      if (status == wf::AsyncStatus::Completed) {
-        reply = [shared_result]() { shared_result->Success(); };
+      if (!group.empty()) {
+        history.Remove(winrt::hstring(tag), winrt::hstring(group), app_id);
       } else {
-        HRESULT hr = E_FAIL;
-        try {
-          hr = op.ErrorCode();
-        } catch (...) {
+        // The classic API removes by tag only together with a group (or for
+        // a packaged app's own toasts): remove each shown toast with this tag,
+        // whatever its group.
+        for (const auto& shown : history.GetHistory(app_id)) {
+          if (std::wstring_view(shown.Tag()) == tag) {
+            history.Remove(shown.Tag(), shown.Group(), app_id);
+          }
         }
-        if (status == wf::AsyncStatus::Canceled && SUCCEEDED(hr)) {
-          hr = HRESULT_FROM_WIN32(ERROR_CANCELLED);
-        }
-        std::string message = method + " failed: " + HResultToString(hr);
-        reply = [this, method, shared_result, message, hr]() {
-          impl_->RecordError(method, message);
-          shared_result->Error("toast_remove_failed", message,
-                               EncodableValue(EncodableMap{
-                                   {EncodableValue("hresult"),
-                                    EncodableValue(HResultToString(hr))},
-                               }));
-        };
       }
-      if (auto dispatcher = weak_dispatcher.lock()) {
-        dispatcher->Post(std::move(reply));
-      }
-    });
-  } catch (const winrt::hresult_error& e) {
-    const std::string message = ErrorText(e);
-    s.RecordError(method, message);
-    if (result) {
-      result->Error("toast_remove_failed", message,
-                    EncodableValue(EncodableMap{
-                        {EncodableValue("hresult"),
-                         EncodableValue(HResultToString(e.code()))},
-                    }));
+    } else if (method == "removeToastGroup") {
+      history.RemoveGroup(winrt::hstring(group), app_id);
+    } else {
+      history.Clear(app_id);
     }
+    result->Success();
+  } catch (const winrt::hresult_error& e) {
+    const std::string message = method + " failed: " + ErrorText(e);
+    s.RecordError(method, message);
+    result->Error("toast_remove_failed", message,
+                  EncodableValue(EncodableMap{
+                      {EncodableValue("hresult"),
+                       EncodableValue(HResultToString(e.code()))},
+                  }));
   }
 }
 

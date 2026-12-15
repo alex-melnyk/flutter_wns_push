@@ -1,5 +1,7 @@
-/// Windows push notifications (WNS) for Flutter desktop apps, built on the
-/// Windows App SDK `PushNotificationManager` and `AppNotificationManager`.
+/// Windows push notifications (WNS) for Flutter desktop apps: the WNS channel
+/// and raw pushes through the Windows App SDK `PushNotificationManager`, and
+/// local toasts through the `Windows.UI.Notifications` API of Windows, which
+/// needs no Windows App Runtime.
 library;
 
 import 'flutter_wns_push_platform_interface.dart';
@@ -16,6 +18,9 @@ class FlutterWnsPush {
 
   /// Whether the Windows App Runtime was found and push is supported in this
   /// process. `false` on other platforms.
+  ///
+  /// Toasts do not depend on it: [showToast] and the other toast calls work
+  /// without the Windows App Runtime. Check [WnsStatus.toastBackend] for them.
   static Future<bool> isSupported() => _platform.isSupported();
 
   /// Native diagnostics: bootstrap result, registration state, last error.
@@ -38,13 +43,14 @@ class FlutterWnsPush {
   /// must also delete the old channel URI it stored.
   static Future<void> unregister() => _platform.unregister();
 
-  /// What started this process: a normal launch, a toast click or (phase 2)
-  /// a push.
+  /// What started this process: a normal launch, a toast click or (packaged
+  /// apps) a push.
   ///
-  /// When a toast click started the process but toast registration failed
-  /// at start-up, the click cannot be read: the kind is
-  /// [WnsActivationKind.toast] with empty arguments, and the reason is in
-  /// [WnsStatus.lastError].
+  /// When a toast click started the closed app, Windows delivers the click
+  /// to the plugin's toast activator shortly after start-up; until then this
+  /// call waits (without blocking the UI). If the click does not arrive
+  /// within 10 seconds, the kind is [WnsActivationKind.toast] with empty
+  /// arguments, and the reason is in [WnsStatus.lastError].
   static Future<WnsActivation> getInitialActivation() =>
       _platform.getInitialActivation();
 
@@ -80,8 +86,8 @@ class FlutterWnsPush {
   ///
   /// Completes normally when no toast matches. Throws a `PlatformException`
   /// with code `bad_args` when [tag] or [group] is empty or longer than 64
-  /// UTF-16 code units, `unsupported` when the Windows App Runtime is not
-  /// available or the process runs elevated, and `toast_remove_failed` when
+  /// UTF-16 code units, `unsupported` when toasts are not available in this
+  /// process ([WnsStatus.toastBackend] is `none`), and `toast_remove_failed` when
   /// Windows refuses (the HRESULT is in `details['hresult']`). The error is
   /// also kept in [WnsStatus.lastError].
   static Future<void> removeToast({required String tag, String? group}) =>
@@ -98,11 +104,14 @@ class FlutterWnsPush {
   /// Sets the app name and icon that Windows shows on this app's toasts, for
   /// an unpackaged app.
   ///
-  /// By default an unpackaged app's toasts show a name and icon that Windows
-  /// takes from the exe (or from a Start menu shortcut to it). Call this early,
-  /// on every start, before the app shows a toast or receives a toast push:
-  /// the plugin registers the default identity when it loads, and this call
-  /// replaces it for this run only.
+  /// By default an unpackaged app's toasts show the exe's file name and icon
+  /// (or a name and icon registered by an earlier version of the app). This
+  /// call writes [displayName] and [iconPath] into the per-user registration
+  /// of the app's toast identity
+  /// (`HKCU\Software\Classes\AppUserModelId\<AppUserModelID>`), only when
+  /// they differ. The registration stays until it is changed again, so it
+  /// also applies to toasts shown by a push while the app is closed. Calling
+  /// it on every start is cheap and keeps it current.
   ///
   /// [displayName] must not be empty. [iconPath] must be the absolute path of
   /// an existing `.png`, `.ico`, `.jpg` or `.bmp` file that stays in place
@@ -112,14 +121,9 @@ class FlutterWnsPush {
   /// app (MSIX or sparse package), where the name and icon come from the
   /// package manifest and this call does nothing. Throws a
   /// `PlatformException` with code `bad_args` for invalid arguments,
-  /// `unsupported` when the Windows App Runtime is not available or the
-  /// process runs elevated, and `toast_identity_failed` when Windows refuses
-  /// the registration (the default identity is then registered again).
-  /// `toast_identity_failed` is also returned, with nothing changed, when the
-  /// process AppUserModelID was changed after the plugin loaded
-  /// (`SetCurrentProcessExplicitAppUserModelID`, for example by another
-  /// notification plugin): call this before that happens. The error is also
-  /// kept in [WnsStatus.lastError].
+  /// `unsupported` when the app has no toast identity, and
+  /// `toast_identity_failed` when the registry cannot be written. The error
+  /// is also kept in [WnsStatus.lastError]. No Windows App Runtime is needed.
   static Future<bool> setToastIdentity({
     required String displayName,
     required String iconPath,
@@ -129,7 +133,10 @@ class FlutterWnsPush {
   /// Raw (`wns/raw`) payloads received while the app runs, decoded as UTF-8.
   static Stream<String> get onRawMessage => _platform.onRawMessage;
 
-  /// Toast click arguments.
+  /// Toast click arguments, while the app runs. The click arrives through the
+  /// plugin's COM toast activator, for local toasts and for toasts sent by
+  /// a `wns/toast` push. A click that starts a closed app is reported by
+  /// [getInitialActivation] instead.
   static Stream<String> get onToastActivated =>
       _platform.onToastActivatedDetails.map((a) => a.arguments);
 

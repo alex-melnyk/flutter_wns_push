@@ -115,10 +115,34 @@ class WnsStatus {
 
   bool get pushSupported => values['pushSupported'] == true;
   bool get pushRegistered => values['pushRegistered'] == true;
+
+  /// `true` when toasts can be shown: [toastBackend] is not `none`.
   bool get toastRegistered => values['toastRegistered'] == true;
 
-  /// Toast display name set by `FlutterWnsPush.setToastIdentity`, empty while
-  /// the default identity (from the exe) is in use.
+  /// The API that shows and removes toasts: `classic` (the
+  /// `Windows.UI.Notifications` API of Windows, no Windows App Runtime
+  /// needed) or `none` (toasts are not available; see [lastError]).
+  String get toastBackend => values['toastBackend'] as String? ?? 'none';
+
+  /// The AppUserModelID that toasts are shown and removed under, empty when
+  /// none could be determined. For an unpackaged app it is the process's
+  /// explicit AppUserModelID when the app set one, otherwise the per-exe ID
+  /// that the Windows App SDK also uses (a GUID).
+  String get appUserModelId => values['appUserModelId'] as String? ?? '';
+
+  /// CLSID (`{...}`) of the COM toast activator, empty when unknown. For an
+  /// unpackaged app the plugin derives it from [appUserModelId]; for a
+  /// packaged app it is the manifest's `ToastActivatorCLSID`.
+  String get toastActivatorClsid =>
+      values['toastActivatorClsid'] as String? ?? '';
+
+  /// `true` when the toast activator is registered in this process, so toast
+  /// clicks reach `FlutterWnsPush.onToastActivated`.
+  bool get toastActivatorRegistered =>
+      values['toastActivatorRegistered'] == true;
+
+  /// Toast display name set by `FlutterWnsPush.setToastIdentity` in this run,
+  /// empty otherwise.
   String get toastDisplayName => values['toastDisplayName'] as String? ?? '';
 
   /// Last native error, empty when none.

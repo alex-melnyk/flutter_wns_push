@@ -1,6 +1,11 @@
 #include "plugin_utils.h"
 
+#include <bcrypt.h>
+#include <shellapi.h>
+
+#include <cctype>
 #include <cstdio>
+#include <cwchar>
 #include <filesystem>
 #include <sstream>
 #include <system_error>
@@ -238,28 +243,292 @@ const char* RuntimeModeName(bool packaged) {
   return packaged ? "packaged" : "bootstrapper";
 }
 
-bool IsToastActivationCommandLine(std::wstring_view command_line) {
-  return command_line.find(L"----AppNotificationActivated:") !=
-         std::wstring_view::npos;
+namespace {
+
+// Case-insensitive ordinal comparison.
+bool EqualsIgnoreCase(std::wstring_view a, std::wstring_view b) {
+  return ::CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(),
+                                static_cast<int>(b.size()),
+                                TRUE) == CSTR_EQUAL;
 }
 
-bool CanReadActivatedEventArgs(bool toast_registered,
-                               std::wstring_view command_line) {
-  return toast_registered || !IsToastActivationCommandLine(command_line);
+bool StartsWithIgnoreCase(std::wstring_view text, std::wstring_view prefix) {
+  return text.size() >= prefix.size() &&
+         EqualsIgnoreCase(text.substr(0, prefix.size()), prefix);
 }
 
-bool IsSameAppUserModelId(std::wstring_view at_registration,
-                          std::wstring_view now) {
-  if (at_registration.size() != now.size()) {
+std::vector<std::wstring> SplitCommandLine(std::wstring_view command_line) {
+  std::vector<std::wstring> args;
+  if (command_line.find_first_not_of(L" \t") == std::wstring_view::npos) {
+    return args;
+  }
+  const std::wstring copy(command_line);
+  int argc = 0;
+  LPWSTR* argv = ::CommandLineToArgvW(copy.c_str(), &argc);
+  if (argv == nullptr) {
+    return args;
+  }
+  for (int i = 0; i < argc; ++i) {
+    args.emplace_back(argv[i]);
+  }
+  ::LocalFree(argv);
+  return args;
+}
+
+std::wstring ToUpperInvariant(std::wstring_view text) {
+  if (text.empty()) {
+    return {};
+  }
+  std::wstring out(text.size(), L'\0');
+  const int size = ::LCMapStringEx(
+      LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, text.data(),
+      static_cast<int>(text.size()), out.data(), static_cast<int>(out.size()),
+      nullptr, nullptr, 0);
+  if (size <= 0) {
+    return std::wstring(text);
+  }
+  out.resize(static_cast<size_t>(size));
+  return out;
+}
+
+bool Sha1(const uint8_t* data, size_t size, uint8_t digest[20]) {
+  BCRYPT_ALG_HANDLE algorithm = nullptr;
+  if (!BCRYPT_SUCCESS(::BCryptOpenAlgorithmProvider(
+          &algorithm, BCRYPT_SHA1_ALGORITHM, nullptr, 0))) {
     return false;
   }
-  if (at_registration.empty()) {
-    return true;
+  BCRYPT_HASH_HANDLE hash = nullptr;
+  bool ok = BCRYPT_SUCCESS(
+      ::BCryptCreateHash(algorithm, &hash, nullptr, 0, nullptr, 0, 0));
+  if (ok) {
+    ok = BCRYPT_SUCCESS(::BCryptHashData(
+             hash, const_cast<PUCHAR>(data), static_cast<ULONG>(size), 0)) &&
+         BCRYPT_SUCCESS(::BCryptFinishHash(hash, digest, 20, 0));
+    ::BCryptDestroyHash(hash);
   }
-  return ::CompareStringOrdinal(at_registration.data(),
-                                static_cast<int>(at_registration.size()),
-                                now.data(), static_cast<int>(now.size()),
-                                TRUE) == CSTR_EQUAL;
+  ::BCryptCloseAlgorithmProvider(algorithm, 0);
+  return ok;
+}
+
+// Namespace of the plugin's toast activator CLSIDs (a fixed random UUID).
+constexpr GUID kToastActivatorNamespace = {
+    0x6f1b8c2e, 0x4a57, 0x4d0b, {0x9e, 0x3c, 0x2b, 0x7a, 0x5d, 0x19, 0xc8, 0x40}};
+
+constexpr wchar_t kAppNotificationActivatedArgument[] =
+    L"----AppNotificationActivated:";
+constexpr wchar_t kPushServerArgument[] = L"----WindowsAppRuntimePushServer:";
+
+}  // namespace
+
+bool IsToastActivationCommandLine(std::wstring_view command_line) {
+  const std::vector<std::wstring> args = SplitCommandLine(command_line);
+  bool embedding = false;
+  bool push_server = false;
+  // args[0] is the exe.
+  for (size_t i = 1; i < args.size(); ++i) {
+    const std::wstring& arg = args[i];
+    if (EqualsIgnoreCase(arg, kToastActivatedArgument) ||
+        StartsWithIgnoreCase(arg, kAppNotificationActivatedArgument)) {
+      return true;
+    }
+    if (StartsWithIgnoreCase(arg, kPushServerArgument)) {
+      push_server = true;
+    }
+    if (EqualsIgnoreCase(arg, L"-Embedding") ||
+        EqualsIgnoreCase(arg, L"/Embedding")) {
+      embedding = true;
+    }
+  }
+  return embedding && !push_server;
+}
+
+bool CanReadActivatedEventArgs(std::wstring_view command_line) {
+  return !IsToastActivationCommandLine(command_line);
+}
+
+std::wstring MakeToastActivatorCommand(std::wstring_view exe_path) {
+  std::wstring command = L"\"";
+  command += exe_path;
+  command += L"\" ";
+  command += kToastActivatedArgument;
+  return command;
+}
+
+std::wstring ExePathToAppIdKeyName(std::wstring_view exe_path) {
+  std::wstring key(exe_path);
+  for (wchar_t& c : key) {
+    if (c == L'\\') {
+      c = L'.';
+    }
+  }
+  return key;
+}
+
+std::wstring DefaultToastDisplayName(std::wstring_view exe_path) {
+  const size_t slash = exe_path.find_last_of(L"\\/");
+  std::wstring name(slash == std::wstring_view::npos
+                        ? exe_path
+                        : exe_path.substr(slash + 1));
+  const size_t dot = name.find(L'.');
+  if (dot != std::wstring::npos) {
+    name.erase(dot);
+  }
+  if (!name.empty()) {
+    name[0] = ToUpperInvariant(name.substr(0, 1))[0];
+  }
+  return name;
+}
+
+GUID MakeNameBasedUuid(const GUID& name_space, std::string_view name) {
+  // The namespace in network byte order, then the name.
+  std::vector<uint8_t> input;
+  input.reserve(16 + name.size());
+  const uint32_t d1 = name_space.Data1;
+  input.push_back(static_cast<uint8_t>(d1 >> 24));
+  input.push_back(static_cast<uint8_t>(d1 >> 16));
+  input.push_back(static_cast<uint8_t>(d1 >> 8));
+  input.push_back(static_cast<uint8_t>(d1));
+  input.push_back(static_cast<uint8_t>(name_space.Data2 >> 8));
+  input.push_back(static_cast<uint8_t>(name_space.Data2));
+  input.push_back(static_cast<uint8_t>(name_space.Data3 >> 8));
+  input.push_back(static_cast<uint8_t>(name_space.Data3));
+  input.insert(input.end(), name_space.Data4, name_space.Data4 + 8);
+  input.insert(input.end(), name.begin(), name.end());
+
+  uint8_t digest[20] = {};
+  Sha1(input.data(), input.size(), digest);
+  digest[6] = static_cast<uint8_t>((digest[6] & 0x0F) | 0x50);  // version 5
+  digest[8] = static_cast<uint8_t>((digest[8] & 0x3F) | 0x80);  // RFC 4122
+
+  GUID guid{};
+  guid.Data1 = (static_cast<uint32_t>(digest[0]) << 24) |
+               (static_cast<uint32_t>(digest[1]) << 16) |
+               (static_cast<uint32_t>(digest[2]) << 8) | digest[3];
+  guid.Data2 = static_cast<uint16_t>((digest[4] << 8) | digest[5]);
+  guid.Data3 = static_cast<uint16_t>((digest[6] << 8) | digest[7]);
+  for (int i = 0; i < 8; ++i) {
+    guid.Data4[i] = digest[8 + i];
+  }
+  return guid;
+}
+
+GUID ToastActivatorClsid(std::wstring_view app_user_model_id) {
+  return MakeNameBasedUuid(kToastActivatorNamespace,
+                           WideToUtf8(ToUpperInvariant(app_user_model_id)));
+}
+
+std::wstring GuidToString(const GUID& guid) {
+  wchar_t buffer[40] = {};
+  std::swprintf(buffer, 40,
+                L"{%08lX-%04hX-%04hX-%02hhX%02hhX-%02hhX%02hhX%02hhX%02hhX%02hhX%02hhX}",
+                guid.Data1, guid.Data2, guid.Data3, guid.Data4[0],
+                guid.Data4[1], guid.Data4[2], guid.Data4[3], guid.Data4[4],
+                guid.Data4[5], guid.Data4[6], guid.Data4[7]);
+  return buffer;
+}
+
+std::vector<ToastRegistryWrite> PlanToastRegistryWrites(
+    const ToastRegistryState& current, const ToastRegistryTarget& target) {
+  std::vector<ToastRegistryWrite> writes;
+
+  const bool has_name = current.display_name.has_value() &&
+                        !current.display_name->empty();
+  if (!target.display_name.empty() &&
+      (target.replace_identity ? (!has_name ||
+                                  *current.display_name != target.display_name)
+                               : !has_name)) {
+    writes.push_back({ToastRegistryValue::kDisplayName, target.display_name});
+  }
+
+  const bool has_icon = current.icon_uri.has_value() &&
+                        !current.icon_uri->empty() && current.icon_exists;
+  if (!target.icon_uri.empty() &&
+      (target.replace_identity
+           ? (!has_icon || *current.icon_uri != target.icon_uri)
+           : !has_icon)) {
+    writes.push_back({ToastRegistryValue::kIconUri, target.icon_uri});
+  }
+
+  if (!target.custom_activator.empty() &&
+      (!current.custom_activator.has_value() ||
+       !EqualsIgnoreCase(*current.custom_activator, target.custom_activator))) {
+    writes.push_back(
+        {ToastRegistryValue::kCustomActivator, target.custom_activator});
+  }
+
+  if (!target.local_server.empty() &&
+      (!current.local_server.has_value() ||
+       !EqualsIgnoreCase(*current.local_server, target.local_server))) {
+    writes.push_back({ToastRegistryValue::kLocalServer, target.local_server});
+  }
+  return writes;
+}
+
+std::wstring FindToastActivatorClsid(std::string_view manifest_xml) {
+  static constexpr std::string_view kAttribute = "ToastActivatorCLSID";
+  size_t pos = manifest_xml.find(kAttribute);
+  while (pos != std::string_view::npos) {
+    size_t i = pos + kAttribute.size();
+    while (i < manifest_xml.size() && std::isspace(
+                                          static_cast<unsigned char>(manifest_xml[i]))) {
+      ++i;
+    }
+    if (i < manifest_xml.size() && manifest_xml[i] == '=') {
+      ++i;
+      while (i < manifest_xml.size() &&
+             std::isspace(static_cast<unsigned char>(manifest_xml[i]))) {
+        ++i;
+      }
+      if (i < manifest_xml.size() &&
+          (manifest_xml[i] == '"' || manifest_xml[i] == '\'')) {
+        const char quote = manifest_xml[i];
+        const size_t end = manifest_xml.find(quote, i + 1);
+        if (end != std::string_view::npos) {
+          GUID guid{};
+          if (ParseGuid(std::string(manifest_xml.substr(i + 1, end - i - 1)),
+                        &guid)) {
+            return GuidToString(guid);
+          }
+          return {};
+        }
+      }
+    }
+    pos = manifest_xml.find(kAttribute, pos + kAttribute.size());
+  }
+  return {};
+}
+
+UserInput UserInputFromActivation(const NOTIFICATION_USER_INPUT_DATA* data,
+                                  unsigned long count) {
+  UserInput input;
+  if (data == nullptr) {
+    return input;
+  }
+  for (unsigned long i = 0; i < count; ++i) {
+    if (data[i].Key == nullptr) {
+      continue;
+    }
+    input.emplace_back(data[i].Key,
+                       data[i].Value ? std::wstring(data[i].Value)
+                                     : std::wstring());
+  }
+  return input;
+}
+
+const char* ToastBackendName(ToastBackend backend) {
+  switch (backend) {
+    case ToastBackend::kClassic:
+      return "classic";
+    case ToastBackend::kNone:
+      return "none";
+  }
+  return "none";
+}
+
+ToastBackend SelectToastBackend(bool has_app_user_model_id,
+                                bool identity_registered) {
+  return has_app_user_model_id && identity_registered ? ToastBackend::kClassic
+                                                      : ToastBackend::kNone;
 }
 
 }  // namespace flutter_wns_push

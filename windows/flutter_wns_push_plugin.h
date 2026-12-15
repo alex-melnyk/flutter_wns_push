@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "main_thread_dispatcher.h"
+#include "plugin_utils.h"
 
 namespace flutter_wns_push {
 
@@ -48,6 +49,21 @@ class FlutterWnsPushPlugin : public flutter::Plugin {
   struct Impl;
 
   void Initialize();
+  // Toast identity (AppUserModelID, registry) and the COM toast activator.
+  void InitializeToasts();
+  // Windows App Runtime bootstrap and push registration.
+  void InitializePush();
+  // What started the process when it was not a toast click: launch or push.
+  flutter::EncodableMap ReadPushActivation();
+  // A toast click, on the platform thread.
+  void OnToastActivated(const std::wstring& arguments,
+                        const UserInput& user_input);
+  // Sets the initial activation and answers waiting getInitialActivation
+  // calls. Only the first call has an effect.
+  void ResolveInitialActivation(flutter::EncodableMap activation);
+  // Replies "unsupported" and returns false when no toast backend is usable.
+  bool ToastsAvailable(
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>& result);
   void CreateChannel(
       const std::string& remote_id,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
