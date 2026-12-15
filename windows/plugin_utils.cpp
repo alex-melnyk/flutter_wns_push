@@ -62,7 +62,17 @@ std::string XmlEscape(const std::string& text) {
       case '>': out += "&gt;"; break;
       case '"': out += "&quot;"; break;
       case '\'': out += "&apos;"; break;
-      default: out += c;
+      case '\t':
+      case '\n':
+      case '\r':
+        out += c;
+        break;
+      default:
+        // Other control characters are not allowed in XML 1.0: drop them,
+        // so that the toast XML still loads.
+        if (static_cast<unsigned char>(c) >= 0x20) {
+          out += c;
+        }
     }
   }
   return out;

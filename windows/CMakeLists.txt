@@ -133,6 +133,10 @@ list(APPEND PLUGIN_SOURCES
   "main_thread_dispatcher.h"
   "plugin_utils.cpp"
   "plugin_utils.h"
+  "toast_content.cpp"
+  "toast_content.h"
+  "toast_registry.cpp"
+  "toast_registry.h"
 )
 
 # Define the plugin library target. Its name must not be changed (see comment
@@ -211,8 +215,14 @@ FetchContent_MakeAvailable(googletest)
 add_executable(${TEST_RUNNER}
   test/plugin_utils_test.cpp
   test/main_thread_dispatcher_test.cpp
+  test/toast_content_test.cpp
+  test/toast_registry_test.cpp
   "plugin_utils.cpp"
   "plugin_utils.h"
+  "toast_content.cpp"
+  "toast_content.h"
+  "toast_registry.cpp"
+  "toast_registry.h"
   "main_thread_dispatcher.cpp"
   "main_thread_dispatcher.h"
 )

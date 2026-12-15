@@ -38,7 +38,8 @@ const std::string* GetString(const flutter::EncodableMap& map, const char* key);
 // with surrounding white space. Returns false for anything else.
 bool ParseGuid(const std::string& text, GUID* guid);
 
-// Escapes the five XML special characters.
+// Escapes the five XML special characters and drops the control characters
+// that XML 1.0 does not allow (below U+0020, except tab, LF and CR).
 std::string XmlEscape(const std::string& text);
 
 // Toast XML for showToast: the "xml" argument as is, or a generic toast built

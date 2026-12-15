@@ -77,6 +77,24 @@ class FlutterWnsPushPlugin : public flutter::Plugin {
   void RemoveToasts(
       const std::string& method, const flutter::EncodableMap& args,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  void UpdateToastProgress(
+      const flutter::EncodableMap& args,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  // setBadge and clearBadge.
+  void Badge(
+      const std::string& method, const flutter::EncodableMap& args,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  // scheduleToast, cancelScheduledToasts and getScheduledToasts.
+  void ScheduledToasts(
+      const std::string& method, const flutter::EncodableMap& args,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  void CleanUpToastRegistrations(
+      const flutter::EncodableMap& args,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  flutter::EncodableMap ToastClickSupportMap() const;
+  // Removes this exe's toast activators left by plugin 0.3.x (Windows App
+  // SDK) that no AppUserModelID names any more.
+  void RemoveOrphanLegacyActivators();
   flutter::EncodableMap Status() const;
 
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>

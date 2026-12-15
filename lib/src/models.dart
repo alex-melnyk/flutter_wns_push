@@ -130,6 +130,21 @@ class WnsStatus {
   /// that the Windows App SDK also uses (a GUID).
   String get appUserModelId => values['appUserModelId'] as String? ?? '';
 
+  /// The AppUserModelID the process would get now: the explicit one if the
+  /// app set one, otherwise the per-exe ID. It differs from [appUserModelId]
+  /// when the app (or a library it uses) changed the process AppUserModelID
+  /// after the plugin loaded; see [appUserModelIdChanged].
+  String get currentAppUserModelId =>
+      values['currentAppUserModelId'] as String? ?? '';
+
+  /// `true` when the process AppUserModelID changed after the plugin loaded
+  /// (`SetCurrentProcessExplicitAppUserModelID`). Local toasts keep
+  /// [appUserModelId], but toasts that Windows shows under the new ID (for
+  /// example from a `wns/toast` push) have another name, and clicks on them
+  /// do not reach the app. `createChannel` also puts a warning about it in
+  /// [lastError].
+  bool get appUserModelIdChanged => values['appUserModelIdChanged'] == true;
+
   /// CLSID (`{...}`) of the COM toast activator, empty when unknown. For an
   /// unpackaged app the plugin derives it from [appUserModelId]; for a
   /// packaged app it is the manifest's `ToastActivatorCLSID`.
@@ -155,3 +170,139 @@ class WnsStatus {
 /// Raw WNS payloads are bytes; senders in practice use UTF-8 text.
 String decodePayload(Uint8List bytes) =>
     utf8.decode(bytes, allowMalformed: true);
+
+/// Whether clicks on this app's toasts reach the running app; see
+/// `FlutterWnsPush.getToastClickSupport`.
+class WnsToastClickSupport {
+  const WnsToastClickSupport(this.values);
+
+  factory WnsToastClickSupport.fromMap(Map<String, Object?> map) =>
+      WnsToastClickSupport(Map.unmodifiable(map));
+
+  final Map<String, Object?> values;
+
+  /// `true` when a toast click reaches this process.
+  bool get ready => values['ready'] == true;
+
+  /// Why not, as a stable code: `ok`, `elevated`, `notRegistered`,
+  /// `activatorNotServed`, `appUserModelIdChanged`, `activatorMissing`,
+  /// `activatorMismatch` or `activatorPathMismatch`.
+  String get code => values['code'] as String? ?? '';
+
+  /// A sentence for logs or support: what is wrong and what it causes.
+  String get reason => values['reason'] as String? ?? '';
+
+  /// The AppUserModelID used since start-up.
+  String get appUserModelId => values['appUserModelId'] as String? ?? '';
+
+  /// The AppUserModelID the process would get now.
+  String get currentAppUserModelId =>
+      values['currentAppUserModelId'] as String? ?? '';
+
+  /// The toast activator CLSID this process serves.
+  String get servedClsid => values['servedClsid'] as String? ?? '';
+
+  /// The CustomActivator registered for [currentAppUserModelId] (unpackaged).
+  String get registeredClsid => values['registeredClsid'] as String? ?? '';
+
+  @override
+  String toString() => 'WnsToastClickSupport($code: $reason)';
+}
+
+/// A leftover per-user toast registration of this exe; see
+/// `FlutterWnsPush.cleanUpToastRegistrations`.
+class WnsToastRegistration {
+  const WnsToastRegistration({
+    required this.appUserModelId,
+    required this.clsid,
+    this.displayName = '',
+    this.legacy = false,
+    this.removesClsid = false,
+    this.removed = false,
+    this.error = '',
+  });
+
+  factory WnsToastRegistration.fromMap(Map<String, Object?> map) =>
+      WnsToastRegistration(
+        appUserModelId: map['appUserModelId'] as String? ?? '',
+        clsid: map['clsid'] as String? ?? '',
+        displayName: map['displayName'] as String? ?? '',
+        legacy: map['legacy'] == true,
+        removesClsid: map['removesClsid'] == true,
+        removed: map['removed'] == true,
+        error: map['error'] as String? ?? '',
+      );
+
+  /// The AppUserModelID key, empty for an activator CLSID that no
+  /// AppUserModelID names any more.
+  final String appUserModelId;
+
+  /// The toast activator CLSID (`{...}`).
+  final String clsid;
+  final String displayName;
+
+  /// Written by the Windows App SDK for plugin 0.3.x and earlier.
+  final bool legacy;
+
+  /// Whether the CLSID key is removed too (no other registration names it).
+  final bool removesClsid;
+
+  /// Whether it was removed (always `false` in a dry run).
+  final bool removed;
+
+  /// Why it was kept, when it was.
+  final String error;
+
+  @override
+  String toString() =>
+      'WnsToastRegistration($appUserModelId, $clsid, removed: $removed'
+      '${error.isEmpty ? '' : ', $error'})';
+}
+
+/// A toast waiting to be shown; see `FlutterWnsPush.getScheduledToasts`.
+class WnsScheduledToast {
+  const WnsScheduledToast({
+    required this.id,
+    required this.deliveryTime,
+    this.tag = '',
+    this.group = '',
+  });
+
+  factory WnsScheduledToast.fromMap(Map<String, Object?> map) =>
+      WnsScheduledToast(
+        id: map['id'] as String? ?? '',
+        deliveryTime: DateTime.fromMillisecondsSinceEpoch(
+          (map['deliveryTimeMs'] as int?) ?? 0,
+          isUtc: true,
+        ),
+        tag: map['tag'] as String? ?? '',
+        group: map['group'] as String? ?? '',
+      );
+
+  final String id;
+
+  /// When Windows shows it (UTC).
+  final DateTime deliveryTime;
+  final String tag;
+  final String group;
+
+  @override
+  String toString() => 'WnsScheduledToast($id at $deliveryTime)';
+}
+
+/// The glyphs a taskbar badge can show.
+enum WnsBadgeGlyph {
+  none,
+  activity,
+  alarm,
+  alert,
+  attention,
+  available,
+  away,
+  busy,
+  error,
+  newMessage,
+  paused,
+  playing,
+  unavailable,
+}

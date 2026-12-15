@@ -6,8 +6,10 @@ library;
 
 import 'flutter_wns_push_platform_interface.dart';
 import 'src/models.dart';
+import 'src/toast.dart';
 
 export 'src/models.dart';
+export 'src/toast.dart';
 
 /// Entry point of the plugin. All members are static.
 class FlutterWnsPush {
@@ -129,6 +131,143 @@ class FlutterWnsPush {
     required String iconPath,
   }) =>
       _platform.setToastIdentity(displayName: displayName, iconPath: iconPath);
+
+  /// Shows a rich toast built from typed parts (text lines, images, buttons,
+  /// text and selection boxes, a progress bar, scenario, audio); see
+  /// [WnsToast]. [tag] and [group] work as for [showToast]; a toast with a
+  /// progress bar needs a [tag].
+  ///
+  /// Clicks and input values arrive on [onToastActivatedDetails] (and in
+  /// [getInitialActivation] when the click starts the app): the toast's or
+  /// the button's `arguments`, and `userInput` keyed by input id.
+  ///
+  /// Throws a `PlatformException` with code `bad_args` for invalid content,
+  /// `unsupported` when toasts are not available or for
+  /// [WnsToastScenario.urgent] before Windows 11, and `toast_failed` when
+  /// Windows refuses the toast.
+  static Future<void> showRichToast(
+    WnsToast toast, {
+    String? tag,
+    String? group,
+  }) => _platform.showRichToast(toast, tag: tag, group: group);
+
+  /// Updates the progress bar of a toast shown by [showRichToast] with the
+  /// same [tag] (and [group]). Returns `false` when no such toast is shown
+  /// any more (the user dismissed it, or it was removed).
+  ///
+  /// Pass every field again: a field left out keeps its old value or goes
+  /// blank, depending on Windows. A `title` or `valueLabel` that the first
+  /// toast did not have is not shown. Throws `bad_args` for an invalid tag,
+  /// group or value, and `toast_failed` when Windows refuses the update.
+  static Future<bool> updateToastProgress({
+    required String tag,
+    String? group,
+    required WnsToastProgress progress,
+  }) =>
+      _platform.updateToastProgress(tag: tag, group: group, progress: progress);
+
+  /// Schedules a toast for [deliveryTime], which must be in the future.
+  ///
+  /// The content is [toast], or [xml], or [title]/[body]/[arguments] as for
+  /// [showToast]. A progress bar in a scheduled toast shows its first values
+  /// only (it cannot be updated). [id] (1 to 16 characters) names it for
+  /// [cancelScheduledToasts]; scheduling again with the id of a pending toast
+  /// replaces it. [tag] and [group] apply once it is shown.
+  ///
+  /// Windows shows it even when the app is closed then, under the same app
+  /// identity as other toasts, and a click on it reaches the app like any
+  /// other toast click (starting it if needed). Windows may show it up to a
+  /// few minutes late, and drops it if the user turned the app's
+  /// notifications off. Errors: `bad_args`, `unsupported`, `toast_failed`.
+  static Future<void> scheduleToast({
+    required String id,
+    required DateTime deliveryTime,
+    WnsToast? toast,
+    String? title,
+    String? body,
+    String? arguments,
+    String? xml,
+    String? tag,
+    String? group,
+  }) => _platform.scheduleToast(
+    id: id,
+    deliveryTime: deliveryTime,
+    toast: toast,
+    title: title,
+    body: body,
+    arguments: arguments,
+    xml: xml,
+    tag: tag,
+    group: group,
+  );
+
+  /// Cancels pending scheduled toasts that match all of [id], [tag] and
+  /// [group] that are given (at least one is needed). Returns how many were
+  /// cancelled.
+  static Future<int> cancelScheduledToasts({
+    String? id,
+    String? tag,
+    String? group,
+  }) => _platform.cancelScheduledToasts(id: id, tag: tag, group: group);
+
+  /// Cancels all of this app's pending scheduled toasts. Returns how many.
+  static Future<int> cancelAllScheduledToasts() =>
+      _platform.cancelScheduledToasts(all: true);
+
+  /// This app's pending scheduled toasts.
+  static Future<List<WnsScheduledToast>> getScheduledToasts() =>
+      _platform.getScheduledToasts();
+
+  /// Shows [count] on the app's taskbar button (`99+` above 99); 0 clears
+  /// it. Packaged apps (MSIX or sparse package) only: Windows shows badges
+  /// only for apps with package identity, so in an unpackaged app this
+  /// throws a `PlatformException` with code `unsupported`. Other errors:
+  /// `bad_args` (negative count), `badge_failed`.
+  static Future<void> setBadgeCount(int count) =>
+      _platform.setBadgeCount(count);
+
+  /// Shows [glyph] on the app's taskbar button; [WnsBadgeGlyph.none] clears
+  /// it. Packaged apps only, as for [setBadgeCount].
+  static Future<void> setBadgeGlyph(WnsBadgeGlyph glyph) =>
+      _platform.setBadgeGlyph(glyph);
+
+  /// Removes the taskbar badge. Packaged apps only, as for [setBadgeCount].
+  static Future<void> clearBadge() => _platform.clearBadge();
+
+  /// Whether a click on this app's toasts reaches the running app, and if
+  /// not, why ([WnsToastClickSupport.code] and [WnsToastClickSupport.reason],
+  /// for logs or a support screen).
+  ///
+  /// It checks that the process is not elevated, that the toast identity and
+  /// the toast activator are registered, that the process AppUserModelID has
+  /// not changed since start-up, and (unpackaged) that the registry entries
+  /// of the current AppUserModelID point at the activator of this exe.
+  static Future<WnsToastClickSupport> getToastClickSupport() =>
+      _platform.getToastClickSupport();
+
+  /// Lists, and unless [dryRun] removes, leftover per-user toast
+  /// registrations of this exe (unpackaged apps): keys under
+  /// `HKCU\Software\Classes\AppUserModelId` whose toast activator starts this
+  /// exe but that this process does not use, for example an AppUserModelID
+  /// the app used before, and toast activator CLSIDs of this exe that no
+  /// AppUserModelID names any more (including those written for plugin
+  /// 0.3.x).
+  ///
+  /// It never touches other programs' keys (the activator must start this
+  /// exact exe with the plugin's or the Windows App SDK's toast argument),
+  /// the AppUserModelID in use, the one the process would get now, or the
+  /// exe's default one. Run it with [dryRun] first and log the result.
+  ///
+  /// Do not remove while another copy of the same exe runs with a different
+  /// AppUserModelID (for example a second profile): its registration looks
+  /// stale from here, and its toast clicks would stop working. Toasts
+  /// already shown under a removed AppUserModelID lose their click target.
+  ///
+  /// Throws `unsupported` in a packaged app or when this process has no
+  /// toast identity, and `cleanup_failed` when the registry cannot be opened.
+  static Future<List<WnsToastRegistration>> cleanUpToastRegistrations({
+    bool dryRun = true,
+  }) => _platform.cleanUpToastRegistrations(dryRun: dryRun);
 
   /// Raw (`wns/raw`) payloads received while the app runs, decoded as UTF-8.
   static Stream<String> get onRawMessage => _platform.onRawMessage;

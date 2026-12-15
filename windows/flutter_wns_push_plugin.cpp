@@ -2,6 +2,8 @@
 
 #include "classic_toast.h"
 #include "plugin_utils.h"
+#include "toast_content.h"
+#include "toast_registry.h"
 
 #include <windows.h>
 
@@ -19,6 +21,7 @@
 #include <flutter/standard_method_codec.h>
 
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <string>
 #include <thread>
@@ -83,6 +86,124 @@ void RegisterPush() {
   }
 }
 
+// HKCU\Software\Classes, closed when it goes out of scope.
+class UserClassesKey {
+ public:
+  explicit UserClassesKey(REGSAM access) {
+    if (::RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Classes", 0, access,
+                        &key_) != ERROR_SUCCESS) {
+      key_ = nullptr;
+    }
+  }
+  ~UserClassesKey() {
+    if (key_) ::RegCloseKey(key_);
+  }
+  UserClassesKey(const UserClassesKey&) = delete;
+  UserClassesKey& operator=(const UserClassesKey&) = delete;
+  HKEY get() const { return key_; }
+
+ private:
+  HKEY key_ = nullptr;
+};
+
+// The AppUserModelID an unpackaged process would get now, read only: the
+// explicit one when the app set one, otherwise the exe's NotificationGUID.
+// It differs from the one used since start-up when the app (or a library)
+// changed its explicit AppUserModelID after the plugin loaded. A packaged
+// process keeps `at_load`.
+std::wstring CurrentToastAppId(bool packaged, const std::wstring& exe_path,
+                               const std::wstring& at_load) {
+  if (packaged) {
+    return at_load;
+  }
+  std::wstring explicit_id = ProcessExplicitAppUserModelId();
+  if (!explicit_id.empty()) {
+    return explicit_id;
+  }
+  UserClassesKey classes(KEY_READ);
+  return classes.get() ? ReadDefaultToastAppId(classes.get(), exe_path)
+                       : std::wstring();
+}
+
+// Whether the process token is elevated (run as administrator).
+bool IsProcessElevated() {
+  HANDLE token = nullptr;
+  if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token)) {
+    return false;
+  }
+  TOKEN_ELEVATION elevation{};
+  DWORD size = 0;
+  const bool elevated =
+      ::GetTokenInformation(token, TokenElevation, &elevation,
+                            sizeof(elevation), &size) &&
+      elevation.TokenIsElevated != 0;
+  ::CloseHandle(token);
+  return elevated;
+}
+
+// The Windows build number, 0 when unknown.
+uint32_t WindowsBuildNumber() {
+  using RtlGetVersionFn = LONG(WINAPI*)(PRTL_OSVERSIONINFOW);
+  HMODULE ntdll = ::GetModuleHandleW(L"ntdll.dll");
+  if (!ntdll) return 0;
+  auto rtl_get_version = reinterpret_cast<RtlGetVersionFn>(
+      reinterpret_cast<void*>(::GetProcAddress(ntdll, "RtlGetVersion")));
+  if (!rtl_get_version) return 0;
+  RTL_OSVERSIONINFOW info{};
+  info.dwOSVersionInfoSize = sizeof(info);
+  return rtl_get_version(&info) == 0 ? info.dwBuildNumber : 0;
+}
+
+int64_t NowUnixMillis() {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
+wf::DateTime FromUnixMillis(int64_t ms) {
+  return winrt::clock::from_sys(std::chrono::system_clock::time_point(
+      std::chrono::duration_cast<std::chrono::system_clock::duration>(
+          std::chrono::milliseconds(ms))));
+}
+
+// Toast XML for showToast and scheduleToast: from the "toast" map (a
+// WnsToast), or as before from "xml" or "title"/"body"/"arguments". Returns
+// an empty string when valid.
+std::string ToastXmlFromArgs(const EncodableMap& args, ProgressMode mode,
+                             RichToast* rich) {
+  if (const EncodableMap* toast = GetMap(args, "toast")) {
+    return BuildRichToast(*toast, mode, rich);
+  }
+  rich->xml = BuildToastXml(args);
+  return {};
+}
+
+// Why a toast with the "urgent" scenario cannot be shown on this Windows, or
+// an empty string.
+std::string UrgentScenarioProblem(const RichToast& rich) {
+  if (rich.urgent && !IsUrgentScenarioSupported(WindowsBuildNumber())) {
+    return "scenario 'urgent' needs Windows 11 (build " +
+           std::to_string(kFirstUrgentScenarioBuild) + " or later)";
+  }
+  return {};
+}
+
+toasts::NotificationData MakeProgressData(const ToastProgressValues& progress,
+                                          uint32_t sequence) {
+  toasts::NotificationData data;
+  for (const auto& [key, value] : ProgressDataValues(progress)) {
+    data.Values().Insert(winrt::hstring(key), winrt::hstring(value));
+  }
+  data.SequenceNumber(sequence);
+  return data;
+}
+
+EncodableValue HResultDetails(HRESULT hr) {
+  return EncodableValue(EncodableMap{
+      {EncodableValue("hresult"), EncodableValue(HResultToString(hr))},
+  });
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -137,6 +258,12 @@ struct FlutterWnsPushPlugin::Impl {
   ToastActivator toast_activator;
   // Display name set by setToastIdentity in this run, empty otherwise.
   std::string toast_display_name;
+  // This process's exe path.
+  std::wstring exe_path;
+  // Why the toast identity or activator could not be registered, if so.
+  std::string toast_setup_error;
+  // Sequence number of the progress data of toasts (NotificationData).
+  uint32_t progress_sequence = 1;
 
   // --- What started the process ---
   EncodableMap initial_activation;
@@ -288,6 +415,7 @@ void FlutterWnsPushPlugin::InitializeToasts() {
   std::string error;
   bool identity_registered = false;
   const std::wstring exe_path = CurrentExePath();
+  s.exe_path = exe_path;
 
   if (s.packaged) {
     // Name, icon and the toast activator come from the package manifest.
@@ -321,6 +449,7 @@ void FlutterWnsPushPlugin::InitializeToasts() {
     }
   }
   if (!error.empty()) {
+    s.toast_setup_error = error;
     s.RecordError("toast identity", error);
   }
 
@@ -344,9 +473,15 @@ void FlutterWnsPushPlugin::InitializeToasts() {
           }
         });
     if (FAILED(hr)) {
+      s.toast_setup_error =
+          "CoRegisterClassObject(toast activator): " + HResultToString(hr);
       s.RecordError("CoRegisterClassObject(toast activator)",
                     HResultToString(hr));
     }
+  }
+
+  if (!s.packaged && identity_registered) {
+    RemoveOrphanLegacyActivators();
   }
 }
 
@@ -463,6 +598,8 @@ EncodableMap FlutterWnsPushPlugin::ReadPushActivation() {
 
 EncodableMap FlutterWnsPushPlugin::Status() const {
   const Impl& s = *impl_;
+  const std::wstring current_app_id =
+      CurrentToastAppId(s.packaged, s.exe_path, s.app_user_model_id);
   return EncodableMap{
       {EncodableValue("windowsAppSdk"),
        EncodableValue(WNS_WINAPPSDK_FOUNDATION_VERSION)},
@@ -483,6 +620,10 @@ EncodableMap FlutterWnsPushPlugin::Status() const {
        EncodableValue(s.toast_backend != ToastBackend::kNone)},
       {EncodableValue("appUserModelId"),
        EncodableValue(WideToUtf8(s.app_user_model_id))},
+      {EncodableValue("currentAppUserModelId"),
+       EncodableValue(WideToUtf8(current_app_id))},
+      {EncodableValue("appUserModelIdChanged"),
+       EncodableValue(!IsSameAppId(s.app_user_model_id, current_app_id))},
       {EncodableValue("toastActivatorClsid"),
        EncodableValue(WideToUtf8(s.toast_activator_clsid))},
       {EncodableValue("toastActivatorRegistered"),
@@ -550,6 +691,17 @@ void FlutterWnsPushPlugin::HandleMethodCall(
   } else if (method == "removeToast" || method == "removeToastGroup" ||
              method == "removeAllToasts") {
     RemoveToasts(method, args ? *args : EncodableMap{}, std::move(result));
+  } else if (method == "updateToastProgress") {
+    UpdateToastProgress(args ? *args : EncodableMap{}, std::move(result));
+  } else if (method == "setBadge" || method == "clearBadge") {
+    Badge(method, args ? *args : EncodableMap{}, std::move(result));
+  } else if (method == "scheduleToast" || method == "cancelScheduledToasts" ||
+             method == "getScheduledToasts") {
+    ScheduledToasts(method, args ? *args : EncodableMap{}, std::move(result));
+  } else if (method == "getToastClickSupport") {
+    result->Success(EncodableValue(ToastClickSupportMap()));
+  } else if (method == "cleanUpToastRegistrations") {
+    CleanUpToastRegistrations(args ? *args : EncodableMap{}, std::move(result));
   } else {
     result->NotImplemented();
   }
@@ -568,6 +720,27 @@ void FlutterWnsPushPlugin::CreateChannel(
   if (!ParseGuid(remote_id, &guid)) {
     result->Error("bad_args", "remoteId is not a GUID: " + remote_id);
     return;
+  }
+
+  // The channel is still created, but warn when the process AppUserModelID
+  // changed after the plugin registered its toast identity: the Windows App
+  // SDK then shows the channel's toast pushes under the new ID, which has no
+  // toast activator of this process.
+  const std::wstring current_app_id =
+      CurrentToastAppId(s.packaged, s.exe_path, s.app_user_model_id);
+  if (!IsSameAppId(s.app_user_model_id, current_app_id)) {
+    s.RecordError(
+        "createChannel",
+        "warning: the process AppUserModelID changed after the plugin "
+        "registered its toast identity (from '" +
+            WideToUtf8(s.app_user_model_id) + "' to '" +
+            WideToUtf8(current_app_id) +
+            "', by SetCurrentProcessExplicitAppUserModelID). Toast pushes on "
+            "this channel can show under the new ID, with another name, and "
+            "clicks on them do not reach this process (they start another "
+            "instance or lose their arguments). Do not change the "
+            "AppUserModelID after start-up, or set it before the plugin "
+            "loads");
   }
 
   try {
@@ -682,11 +855,30 @@ void FlutterWnsPushPlugin::ShowToast(
     result->Error("bad_args", problem);
     return;
   }
-  const std::string toast_xml = BuildToastXml(args);
+  RichToast rich;
+  problem = ToastXmlFromArgs(args, ProgressMode::kBound, &rich);
+  if (problem.empty() && rich.progress && tag.empty()) {
+    problem = "a toast with a progress bar needs a tag, to update it later";
+  }
+  if (!problem.empty()) {
+    s.RecordError("showToast", problem);
+    result->Error("bad_args", problem);
+    return;
+  }
+  problem = UrgentScenarioProblem(rich);
+  if (!problem.empty()) {
+    s.RecordError("showToast", problem);
+    result->Error("unsupported", problem);
+    return;
+  }
   try {
     xml::XmlDocument document;
-    document.LoadXml(winrt::to_hstring(toast_xml));
+    document.LoadXml(winrt::to_hstring(rich.xml));
     toasts::ToastNotification notification(document);
+    if (rich.progress) {
+      // The first values of the bound progress bar.
+      notification.Data(MakeProgressData(*rich.progress, 1));
+    }
     // A toast with the same tag and group as one already shown replaces it.
     if (!tag.empty()) {
       notification.Tag(winrt::hstring(tag));
@@ -816,6 +1008,361 @@ void FlutterWnsPushPlugin::RemoveToasts(
                        EncodableValue(HResultToString(e.code()))},
                   }));
   }
+}
+
+void FlutterWnsPushPlugin::UpdateToastProgress(
+    const EncodableMap& args,
+    std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+  Impl& s = *impl_;
+  if (!ToastsAvailable(result)) {
+    return;
+  }
+  std::wstring tag;
+  std::wstring group;
+  ToastProgressValues progress;
+  std::string problem =
+      ValidateToastTag(GetString(args, "tag"), "tag", true, &tag);
+  if (problem.empty()) {
+    problem = ValidateToastTag(GetString(args, "group"), "group", false, &group);
+  }
+  if (problem.empty()) {
+    const EncodableMap* map = GetMap(args, "progress");
+    problem = map ? ParseToastProgress(*map, "progress", &progress)
+                  : std::string("progress is required");
+  }
+  if (!problem.empty()) {
+    s.RecordError("updateToastProgress", problem);
+    result->Error("bad_args", problem);
+    return;
+  }
+  try {
+    auto notifier = toasts::ToastNotificationManager::CreateToastNotifier(
+        winrt::hstring(s.app_user_model_id));
+    auto data = MakeProgressData(progress, ++s.progress_sequence);
+    const auto outcome =
+        group.empty() ? notifier.Update(data, winrt::hstring(tag))
+                      : notifier.Update(data, winrt::hstring(tag),
+                                        winrt::hstring(group));
+    if (outcome == toasts::NotificationUpdateResult::Failed) {
+      const std::string message = "updateToastProgress: Windows refused the update";
+      s.RecordError("updateToastProgress", message);
+      result->Error("toast_failed", message);
+      return;
+    }
+    // NotificationNotFound: the toast is gone (dismissed or removed).
+    result->Success(
+        EncodableValue(outcome == toasts::NotificationUpdateResult::Succeeded));
+  } catch (const winrt::hresult_error& e) {
+    s.RecordError("updateToastProgress", ErrorText(e));
+    result->Error("toast_failed", ErrorText(e), HResultDetails(e.code()));
+  }
+}
+
+void FlutterWnsPushPlugin::Badge(
+    const std::string& method, const EncodableMap& args,
+    std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+  Impl& s = *impl_;
+  if (!s.packaged) {
+    // Windows shows taskbar badges only for apps with package identity; for
+    // an unpackaged app, badge updates are not shown.
+    const std::string message =
+        "Taskbar badges need package identity (MSIX or a sparse package). "
+        "Windows does not show badges for an unpackaged app";
+    s.RecordError(method, message);
+    result->Error("unsupported", message);
+    return;
+  }
+
+  std::string value = "none";
+  if (method == "setBadge") {
+    std::string problem;
+    int64_t count = 0;
+    if (const std::string* glyph = GetString(args, "glyph")) {
+      if (ParseBadgeGlyph(*glyph) < 0) {
+        problem = "glyph is not a known badge glyph: " + *glyph;
+      }
+      value = *glyph;
+    } else if (GetInt64(args, "count", &count)) {
+      problem = ValidateBadgeCount(count);
+      value = std::to_string(count);
+    } else {
+      problem = "count (int) or glyph (String) is required";
+    }
+    if (!problem.empty()) {
+      s.RecordError(method, problem);
+      result->Error("bad_args", problem);
+      return;
+    }
+  }
+
+  try {
+    auto updater = toasts::BadgeUpdateManager::CreateBadgeUpdaterForApplication();
+    if (method == "clearBadge" || value == "0" || value == "none") {
+      updater.Clear();
+    } else {
+      xml::XmlDocument document;
+      document.LoadXml(winrt::to_hstring(BuildBadgeXml(value)));
+      updater.Update(toasts::BadgeNotification(document));
+    }
+    result->Success();
+  } catch (const winrt::hresult_error& e) {
+    s.RecordError(method, ErrorText(e));
+    result->Error("badge_failed", ErrorText(e), HResultDetails(e.code()));
+  }
+}
+
+void FlutterWnsPushPlugin::ScheduledToasts(
+    const std::string& method, const EncodableMap& args,
+    std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+  Impl& s = *impl_;
+  if (!ToastsAvailable(result)) {
+    return;
+  }
+  // Scheduled toasts use the same AppUserModelID as shown toasts, so a click
+  // reaches the same toast activator.
+  auto notifier = [&s]() {
+    return toasts::ToastNotificationManager::CreateToastNotifier(
+        winrt::hstring(s.app_user_model_id));
+  };
+  std::string problem;
+
+  if (method == "scheduleToast") {
+    std::wstring id;
+    std::wstring tag;
+    std::wstring group;
+    int64_t delivery_ms = 0;
+    RichToast rich;
+    problem = ValidateScheduledToastId(GetString(args, "id"), true, &id);
+    if (problem.empty()) {
+      problem = ValidateToastTag(GetString(args, "tag"), "tag", false, &tag);
+    }
+    if (problem.empty()) {
+      problem =
+          ValidateToastTag(GetString(args, "group"), "group", false, &group);
+    }
+    if (problem.empty()) {
+      problem = GetInt64(args, "deliveryTimeMs", &delivery_ms)
+                    ? ValidateDeliveryTime(delivery_ms, NowUnixMillis())
+                    : std::string("deliveryTimeMs is required");
+    }
+    if (problem.empty()) {
+      // A scheduled toast has no notification data: progress values are
+      // written into the XML.
+      problem = ToastXmlFromArgs(args, ProgressMode::kLiteral, &rich);
+    }
+    if (!problem.empty()) {
+      s.RecordError(method, problem);
+      result->Error("bad_args", problem);
+      return;
+    }
+    problem = UrgentScenarioProblem(rich);
+    if (!problem.empty()) {
+      s.RecordError(method, problem);
+      result->Error("unsupported", problem);
+      return;
+    }
+    try {
+      xml::XmlDocument document;
+      document.LoadXml(winrt::to_hstring(rich.xml));
+      toasts::ScheduledToastNotification toast(document,
+                                               FromUnixMillis(delivery_ms));
+      toast.Id(winrt::hstring(id));
+      if (!tag.empty()) toast.Tag(winrt::hstring(tag));
+      if (!group.empty()) toast.Group(winrt::hstring(group));
+      auto toast_notifier = notifier();
+      // A new toast with the id of a pending one replaces it.
+      for (const auto& pending :
+           toast_notifier.GetScheduledToastNotifications()) {
+        if (std::wstring_view(pending.Id()) == id) {
+          toast_notifier.RemoveFromSchedule(pending);
+        }
+      }
+      toast_notifier.AddToSchedule(toast);
+      result->Success();
+    } catch (const winrt::hresult_error& e) {
+      s.RecordError(method, ErrorText(e));
+      result->Error("toast_failed", ErrorText(e), HResultDetails(e.code()));
+    }
+    return;
+  }
+
+  std::wstring id;
+  std::wstring tag;
+  std::wstring group;
+  const std::string* id_value = GetString(args, "id");
+  const std::string* tag_value = GetString(args, "tag");
+  const std::string* group_value = GetString(args, "group");
+  const bool all = GetBool(args, "all", false);
+  if (method == "cancelScheduledToasts") {
+    problem = ValidateScheduledToastId(id_value, false, &id);
+    if (problem.empty()) {
+      problem = ValidateToastTag(tag_value, "tag", false, &tag);
+    }
+    if (problem.empty()) {
+      problem = ValidateToastTag(group_value, "group", false, &group);
+    }
+    if (problem.empty() && !all && !id_value && !tag_value && !group_value) {
+      problem = "id, tag or group is required (or all: true)";
+    }
+    if (!problem.empty()) {
+      s.RecordError(method, problem);
+      result->Error("bad_args", problem);
+      return;
+    }
+  }
+
+  try {
+    auto toast_notifier = notifier();
+    EncodableList list;
+    int32_t removed = 0;
+    for (const auto& pending : toast_notifier.GetScheduledToastNotifications()) {
+      if (method == "getScheduledToasts") {
+        list.push_back(EncodableValue(EncodableMap{
+            {EncodableValue("id"),
+             EncodableValue(winrt::to_string(pending.Id()))},
+            {EncodableValue("tag"),
+             EncodableValue(winrt::to_string(pending.Tag()))},
+            {EncodableValue("group"),
+             EncodableValue(winrt::to_string(pending.Group()))},
+            {EncodableValue("deliveryTimeMs"),
+             EncodableValue(ToUnixMillis(pending.DeliveryTime()))},
+        }));
+        continue;
+      }
+      const bool matches =
+          all || ((!id_value || std::wstring_view(pending.Id()) == id) &&
+                  (!tag_value || std::wstring_view(pending.Tag()) == tag) &&
+                  (!group_value || std::wstring_view(pending.Group()) == group));
+      if (matches) {
+        toast_notifier.RemoveFromSchedule(pending);
+        ++removed;
+      }
+    }
+    if (method == "getScheduledToasts") {
+      result->Success(EncodableValue(std::move(list)));
+    } else {
+      result->Success(EncodableValue(removed));
+    }
+  } catch (const winrt::hresult_error& e) {
+    s.RecordError(method, ErrorText(e));
+    result->Error("toast_failed", ErrorText(e), HResultDetails(e.code()));
+  }
+}
+
+EncodableMap FlutterWnsPushPlugin::ToastClickSupportMap() const {
+  const Impl& s = *impl_;
+  ToastClickInputs in;
+  in.packaged = s.packaged;
+  in.elevated = IsProcessElevated();
+  in.identity_registered = s.toast_backend != ToastBackend::kNone;
+  in.activator_served = s.toast_activator.registered();
+  in.error = s.toast_setup_error;
+  in.app_id_at_load = s.app_user_model_id;
+  in.app_id_now =
+      CurrentToastAppId(s.packaged, s.exe_path, s.app_user_model_id);
+  in.served_clsid = s.toast_activator_clsid;
+  in.exe_path = s.exe_path;
+  if (!s.packaged) {
+    UserClassesKey classes(KEY_READ);
+    if (classes.get()) {
+      in.registry_clsid = ReadToastActivatorClsid(classes.get(), in.app_id_now);
+      in.local_server_command =
+          ReadLocalServerCommandOf(classes.get(), in.registry_clsid);
+    }
+  }
+  const ToastClickSupport support = EvaluateToastClickSupport(in);
+  return EncodableMap{
+      {EncodableValue("ready"), EncodableValue(support.ready)},
+      {EncodableValue("code"), EncodableValue(support.code)},
+      {EncodableValue("reason"), EncodableValue(support.reason)},
+      {EncodableValue("appUserModelId"),
+       EncodableValue(WideToUtf8(in.app_id_at_load))},
+      {EncodableValue("currentAppUserModelId"),
+       EncodableValue(WideToUtf8(in.app_id_now))},
+      {EncodableValue("servedClsid"),
+       EncodableValue(WideToUtf8(in.served_clsid))},
+      {EncodableValue("registeredClsid"),
+       EncodableValue(WideToUtf8(in.registry_clsid))},
+  };
+}
+
+void FlutterWnsPushPlugin::RemoveOrphanLegacyActivators() {
+  const Impl& s = *impl_;
+  // On a background thread: it reads every per-user CLSID key once, which
+  // must not slow the start-up down. It only uses copies.
+  std::thread([exe_path = s.exe_path,
+               served = s.toast_activator_clsid]() {
+    UserClassesKey classes(KEY_READ | KEY_WRITE | DELETE);
+    if (!classes.get()) return;
+    auto orphans = FindStaleToastRegistrations(classes.get(), exe_path, {},
+                                               served, true, true);
+    for (auto& registration : orphans) {
+      // Only the CLSID keys that no AppUserModelID names (see above).
+      if (registration.app_id.empty()) {
+        RemoveToastRegistration(classes.get(), exe_path, &registration);
+      }
+    }
+  }).detach();
+}
+
+void FlutterWnsPushPlugin::CleanUpToastRegistrations(
+    const EncodableMap& args,
+    std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
+  Impl& s = *impl_;
+  const bool dry_run = GetBool(args, "dryRun", true);
+  std::string problem;
+  if (s.packaged) {
+    problem = "A packaged app does not use per-user toast registrations";
+  } else if (s.toast_backend == ToastBackend::kNone ||
+             s.toast_activator_clsid.empty() || s.exe_path.empty()) {
+    // Without the live registration it cannot be told apart from stale ones.
+    problem = "The toast identity of this process is not registered: " +
+              s.toast_setup_error;
+  }
+  if (!problem.empty()) {
+    s.RecordError("cleanUpToastRegistrations", problem);
+    result->Error("unsupported", problem);
+    return;
+  }
+
+  UserClassesKey classes(dry_run ? KEY_READ : (KEY_READ | KEY_WRITE | DELETE));
+  if (!classes.get()) {
+    const std::string message = "Cannot open HKCU\\Software\\Classes";
+    s.RecordError("cleanUpToastRegistrations", message);
+    result->Error("cleanup_failed", message);
+    return;
+  }
+  // Never the registration the process uses, the one it would get now, or
+  // the exe's default one (no explicit AppUserModelID).
+  const std::vector<std::wstring> keep = {
+      s.app_user_model_id,
+      CurrentToastAppId(s.packaged, s.exe_path, s.app_user_model_id),
+      ProcessExplicitAppUserModelId(),
+      ReadDefaultToastAppId(classes.get(), s.exe_path),
+  };
+  std::vector<ToastRegistration> stale = FindStaleToastRegistrations(
+      classes.get(), s.exe_path, keep, s.toast_activator_clsid, true);
+
+  EncodableList list;
+  for (auto& registration : stale) {
+    if (!dry_run) {
+      RemoveToastRegistration(classes.get(), s.exe_path, &registration);
+    }
+    list.push_back(EncodableValue(EncodableMap{
+        {EncodableValue("appUserModelId"),
+         EncodableValue(WideToUtf8(registration.app_id))},
+        {EncodableValue("clsid"),
+         EncodableValue(WideToUtf8(registration.clsid))},
+        {EncodableValue("displayName"),
+         EncodableValue(WideToUtf8(registration.display_name))},
+        {EncodableValue("legacy"), EncodableValue(registration.legacy)},
+        {EncodableValue("removesClsid"),
+         EncodableValue(registration.remove_clsid)},
+        {EncodableValue("removed"), EncodableValue(registration.removed)},
+        {EncodableValue("error"), EncodableValue(registration.error)},
+    }));
+  }
+  result->Success(EncodableValue(std::move(list)));
 }
 
 }  // namespace flutter_wns_push
