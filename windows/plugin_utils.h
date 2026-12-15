@@ -145,6 +145,25 @@ bool StripBackgroundMarker(std::wstring* arguments);
 // 3 "disabledByGroupPolicy", 4 "disabledByManifest", anything else "unknown".
 const char* ToastSettingName(int setting);
 
+// ToastNotifier.Setting throws HRESULT_FROM_WIN32(ERROR_NOT_FOUND)
+// (0x80070490) when Windows has no per-app notification entry yet: an
+// unpackaged app that has not shown a toast since it was installed. The
+// per-app setting is then the default (on).
+bool IsToastSettingNotFound(HRESULT hr);
+
+// The setting to report in that case, from the user's and the policy's
+// switches for all apps (absent values are std::nullopt):
+// - `no_toast_policy`: NoToastApplicationNotification under
+//   Software\Policies\Microsoft\Windows\CurrentVersion\PushNotifications
+//   (HKCU or HKLM, the "Turn off toast notifications" policy); 1 gives
+//   "disabledByGroupPolicy";
+// - `toast_enabled`: ToastEnabled under
+//   HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications, which
+//   Settings > System > Notifications writes; 0 gives "disabledForUser".
+// Otherwise "enabled".
+const char* DefaultToastSettingName(std::optional<unsigned long> no_toast_policy,
+                                    std::optional<unsigned long> toast_enabled);
+
 // SHQueryUserNotificationState (QUERY_USER_NOTIFICATION_STATE) as sent to
 // Dart: QUNS_ACCEPTS_NOTIFICATIONS (5) "none"; QUNS_NOT_PRESENT (1: locked,
 // screen saver, inactive user session) and QUNS_BUSY (2) "busy";

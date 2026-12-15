@@ -77,7 +77,7 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     // Windows sends no event when the user changes the toast setting or
-    // Focus Assist: read it again when the app comes back.
+    // all-apps switch: read it again when the app comes back.
     _lifecycle = AppLifecycleListener(onResume: _refreshToastSetting);
     _subscriptions
       ..add(FlutterWnsPush.onRawMessage.listen((m) => _add('raw: $m')))

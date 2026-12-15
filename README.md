@@ -194,8 +194,12 @@ Details and limits: [Background buttons](doc/client.md#background-buttons).
 `disabledForApplication`, `disabledForUser`, `disabledByGroupPolicy`, `disabledByManifest`,
 `unknown`) and `quiet` (`SHQueryUserNotificationState`: `none`, `busy`, `fullScreen`,
 `presentation`, `quietTime`, `unknown`). Windows sends no event when they change: call it on
-start and on resume. `quiet` is a hint: on recent Windows, Focus Assist / Do Not Disturb may
-show as `quietTime`. Details: [Toast setting](doc/client.md#toast-setting-and-quiet-state).
+start and on resume. It also works before the app has shown its first toast (Windows has no
+per-app entry yet; the plugin then reports `enabled`, or `disabledForUser` /
+`disabledByGroupPolicy` when notifications are off for all apps). **`quiet` does not reflect Do
+Not Disturb or Focus on Windows 11** (or Windows Server 2025): with Do Not Disturb on it still
+reports `none`. Windows has no documented API for that state, and the plugin does not use
+undocumented ones. Details: [Toast setting](doc/client.md#toast-setting-and-quiet-state).
 
 ## Build machine
 

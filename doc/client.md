@@ -420,16 +420,25 @@ AppUserModelID (`Windows.UI.Notifications`):
 | `disabledByManifest` | A packaged app's manifest turned off toasts. |
 | `unknown` | The setting could not be read; the reason is in `error` (and `lastError`). |
 
+Before the app has shown its first toast, Windows has no per-app entry for it and
+`ToastNotifier.Setting` fails with `0x80070490` (element not found). The app's own switch is
+then at its default (on), so the plugin reports `enabled`, unless notifications are off for all
+apps: `disabledForUser` when `ToastEnabled` is 0 under
+`HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications` (the switch in Settings >
+System > Notifications), and `disabledByGroupPolicy` when the "Turn off toast notifications"
+policy is set (`NoToastApplicationNotification` = 1 under
+`Software\Policies\Microsoft\Windows\CurrentVersion\PushNotifications`, user or machine).
+
 `quiet` (`WnsQuietState`) is `SHQueryUserNotificationState`, the user's state for the whole
 session, not per app:
 
 | Value | `QUNS_*` | Meaning |
 |---|---|---|
-| `none` | `ACCEPTS_NOTIFICATIONS` | Banners are shown. |
+| `none` | `ACCEPTS_NOTIFICATIONS` | Windows reports no reason to hold notifications back. Also reported with Do Not Disturb on (see below). |
 | `busy` | `BUSY`, `NOT_PRESENT` | A full-screen app or presentation settings (`BUSY`), or the user is away: the PC is locked, the screen saver runs or another user session is active (`NOT_PRESENT`). |
 | `fullScreen` | `RUNNING_D3D_FULL_SCREEN`, `APP` | A full-screen Direct3D game, or a full-screen Store app. |
 | `presentation` | `PRESENTATION_MODE` | Presentation mode is on. |
-| `quietTime` | `QUIET_TIME` | Quiet time. On recent Windows, Focus Assist and Do Not Disturb may report this; older Windows used it for the first hour after the user first signs in. |
+| `quietTime` | `QUIET_TIME` | Quiet time. Older Windows used it for the first hour after the user first signs in, and some Windows 10 builds for Focus Assist. Windows 11 Do Not Disturb does not report it. |
 | `unknown` | other | The state could not be read; the reason is in `error`. |
 
 Limits:
@@ -437,9 +446,16 @@ Limits:
 - Neither value says whether one given toast was shown. With `enabled` and `none`, Windows can
   still put a toast into the notification center without a banner, for example when the user
   turned off banners for the app only, or set the app's priority.
-- How Windows maps Focus Assist / Do Not Disturb to `SHQueryUserNotificationState` is not
-  documented and differs between Windows versions: treat `quiet` as a hint, not a guarantee.
-  A toast with the `urgent` scenario (Windows 11) can still break through Do Not Disturb.
+- **`quiet` does not reflect Do Not Disturb or Focus on Windows 11** (tested on Windows
+  Server 2025: Do Not Disturb on in Settings > System > Notifications, `quiet` was `none`).
+  `SHQueryUserNotificationState` does not report it, and Windows has no documented API that
+  reads the Do Not Disturb state: `Windows.UI.Shell.FocusSessionManager` reports Focus
+  sessions only, and
+  [Microsoft notes](https://learn.microsoft.com/windows/apps/windows-app-sdk/applifecycle/focus-session)
+  that Do Not Disturb can be on without one. The plugin does not use undocumented APIs (WNF,
+  CloudStore) for it. Treat `quiet` as covering full-screen apps, presentation mode and a
+  locked PC only. A toast with the `urgent` scenario (Windows 11) can still break through Do
+  Not Disturb.
 - `quiet` is about the session: it is the same for every app.
 
 ## Toast name and icon (unpackaged apps)

@@ -287,6 +287,14 @@ class WnsStatus {
 
 /// Whether Windows shows this app's toasts at all
 /// (`ToastNotifier.Setting` for the app's AppUserModelID).
+///
+/// Before the app has shown its first toast, Windows has no per-app entry
+/// and `ToastNotifier.Setting` fails with `0x80070490`. The app's own switch
+/// is then at its default (on), so the plugin reports [enabled], or
+/// [disabledForUser] / [disabledByGroupPolicy] when notifications are off
+/// for all apps (`ToastEnabled` = 0 under
+/// `HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications`, or
+/// the "Turn off toast notifications" policy).
 enum WnsToastNotificationSetting {
   /// Toasts are shown (banners still depend on [WnsQuietState]).
   enabled,
@@ -314,9 +322,15 @@ enum WnsToastNotificationSetting {
       values.firstWhere((v) => v.name == name, orElse: () => unknown);
 }
 
-/// Whether the user can be disturbed now (`SHQueryUserNotificationState`).
-/// It says whether Windows shows toast banners now; toasts still go to the
-/// notification center when [WnsToastNotificationSetting.enabled].
+/// Whether the user can be disturbed now (`SHQueryUserNotificationState`):
+/// full-screen apps, presentation mode, a locked PC.
+///
+/// It does **not** reflect Do Not Disturb or Focus on Windows 11 (and
+/// Windows Server 2025): with Do Not Disturb on, it still reports [none].
+/// Windows has no documented API that reads the Do Not Disturb state
+/// (`FocusSessionManager` reports Focus sessions only, and Microsoft notes
+/// that Do Not Disturb can be on without one), and the plugin does not use
+/// undocumented ones. So [none] does not promise that a banner is shown.
 enum WnsQuietState {
   /// Notifications are accepted (`QUNS_ACCEPTS_NOTIFICATIONS`).
   none,
@@ -333,9 +347,9 @@ enum WnsQuietState {
   /// Presentation mode is on (`QUNS_PRESENTATION_MODE`).
   presentation,
 
-  /// Quiet time (`QUNS_QUIET_TIME`). On recent Windows, Focus Assist and Do
-  /// Not Disturb may report this; older Windows used it for the first hour
-  /// after the user first signs in.
+  /// Quiet time (`QUNS_QUIET_TIME`). Older Windows used it for the first
+  /// hour after the user first signs in, and some Windows 10 builds for
+  /// Focus Assist. Windows 11 Do Not Disturb does not report it.
   quietTime,
 
   /// The state could not be read, or the platform reported a value this

@@ -125,6 +125,17 @@ const char* ToastSettingName(int setting) {
   return "unknown";
 }
 
+bool IsToastSettingNotFound(HRESULT hr) {
+  return hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+}
+
+const char* DefaultToastSettingName(std::optional<unsigned long> no_toast_policy,
+                                    std::optional<unsigned long> toast_enabled) {
+  if (no_toast_policy && *no_toast_policy == 1) return "disabledByGroupPolicy";
+  if (toast_enabled && *toast_enabled == 0) return "disabledForUser";
+  return "enabled";
+}
+
 const char* UserNotificationStateName(int state) {
   switch (state) {
     case 1:  // QUNS_NOT_PRESENT

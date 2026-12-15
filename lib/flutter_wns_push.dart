@@ -111,6 +111,11 @@ class FlutterWnsPush {
   /// [WnsToastSetting.error] (also kept in [WnsStatus.lastError]).
   /// [getStatus] reports the same values in [WnsStatus.toastSetting] and
   /// [WnsStatus.userNotificationState]. No Windows App Runtime is needed.
+  ///
+  /// It also works before the app has shown its first toast (see
+  /// [WnsToastNotificationSetting]). [WnsToastSetting.quiet] does not reflect
+  /// Do Not Disturb or Focus on Windows 11: Windows has no documented API
+  /// for that state (see [WnsQuietState]).
   static Future<WnsToastSetting> getToastSetting() =>
       _platform.getToastSetting();
 

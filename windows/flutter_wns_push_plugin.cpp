@@ -202,6 +202,40 @@ toasts::NotificationData MakeProgressData(const ToastProgressValues& progress,
   return data;
 }
 
+// A REG_DWORD value, or std::nullopt when the key or value is missing or of
+// another type.
+std::optional<unsigned long> ReadRegistryDword(HKEY root, const wchar_t* key,
+                                               const wchar_t* name) {
+  DWORD data = 0;
+  DWORD size = sizeof(data);
+  if (::RegGetValueW(root, key, name, RRF_RT_REG_DWORD, nullptr, &data,
+                     &size) != ERROR_SUCCESS) {
+    return std::nullopt;
+  }
+  return data;
+}
+
+// The "Turn off toast notifications" policy (user, then machine).
+std::optional<unsigned long> ReadNoToastPolicy() {
+  constexpr wchar_t kKey[] =
+      L"Software\\Policies\\Microsoft\\Windows\\CurrentVersion\\PushNotifications";
+  if (auto user = ReadRegistryDword(HKEY_CURRENT_USER, kKey,
+                                    L"NoToastApplicationNotification")) {
+    return user;
+  }
+  return ReadRegistryDword(HKEY_LOCAL_MACHINE, kKey,
+                           L"NoToastApplicationNotification");
+}
+
+// The user's switch for all apps' notifications (Settings > System >
+// Notifications).
+std::optional<unsigned long> ReadUserToastEnabled() {
+  return ReadRegistryDword(
+      HKEY_CURRENT_USER,
+      L"Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications",
+      L"ToastEnabled");
+}
+
 EncodableValue HResultDetails(HRESULT hr) {
   return EncodableValue(EncodableMap{
       {EncodableValue("hresult"), EncodableValue(HResultToString(hr))},
@@ -862,7 +896,15 @@ EncodableMap FlutterWnsPushPlugin::ToastSettingMap() const {
           winrt::hstring(s.app_user_model_id));
       setting = ToastSettingName(static_cast<int>(notifier.Setting()));
     } catch (const winrt::hresult_error& e) {
-      error = "ToastNotifier.Setting: " + ErrorText(e);
+      if (IsToastSettingNotFound(e.code())) {
+        // No per-app entry yet (no toast shown since install): the app's own
+        // switch is at its default (on), so only the switches for all apps
+        // apply.
+        setting = DefaultToastSettingName(ReadNoToastPolicy(),
+                                          ReadUserToastEnabled());
+      } else {
+        error = "ToastNotifier.Setting: " + ErrorText(e);
+      }
     }
   }
   QUERY_USER_NOTIFICATION_STATE state{};

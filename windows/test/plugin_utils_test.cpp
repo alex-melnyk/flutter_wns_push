@@ -243,6 +243,29 @@ TEST(ToastSettingName, NamesEveryNotificationSetting) {
   EXPECT_STREQ(ToastSettingName(-1), "unknown");
 }
 
+TEST(IsToastSettingNotFound, OnlyElementNotFound) {
+  EXPECT_TRUE(IsToastSettingNotFound(static_cast<HRESULT>(0x80070490)));
+  EXPECT_TRUE(IsToastSettingNotFound(HRESULT_FROM_WIN32(ERROR_NOT_FOUND)));
+  EXPECT_FALSE(IsToastSettingNotFound(S_OK));
+  EXPECT_FALSE(IsToastSettingNotFound(E_ACCESSDENIED));
+  EXPECT_FALSE(IsToastSettingNotFound(HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)));
+}
+
+TEST(DefaultToastSettingName, NoPerAppEntryIsEnabledByDefault) {
+  EXPECT_STREQ(DefaultToastSettingName(std::nullopt, std::nullopt), "enabled");
+  EXPECT_STREQ(DefaultToastSettingName(std::nullopt, 1), "enabled");
+  EXPECT_STREQ(DefaultToastSettingName(0, std::nullopt), "enabled");
+}
+
+TEST(DefaultToastSettingName, GlobalSwitchesStillApply) {
+  EXPECT_STREQ(DefaultToastSettingName(std::nullopt, 0), "disabledForUser");
+  EXPECT_STREQ(DefaultToastSettingName(1, std::nullopt),
+               "disabledByGroupPolicy");
+  // The policy wins over the user's switch.
+  EXPECT_STREQ(DefaultToastSettingName(1, 0), "disabledByGroupPolicy");
+  EXPECT_STREQ(DefaultToastSettingName(0, 0), "disabledForUser");
+}
+
 TEST(UserNotificationStateName, MapsEveryQunsValue) {
   EXPECT_STREQ(UserNotificationStateName(1), "busy");  // QUNS_NOT_PRESENT
   EXPECT_STREQ(UserNotificationStateName(2), "busy");  // QUNS_BUSY

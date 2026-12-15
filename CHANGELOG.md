@@ -26,11 +26,23 @@
   `fullScreen`, `presentation`, `quietTime`, `unknown`) and `error`. Read on each call; no
   polling, no events. `getStatus()` reports the same values as `toastSetting` and
   `userNotificationState`.
+  * Before the app has shown its first toast, `ToastNotifier.Setting` fails with `0x80070490`
+    (Windows has no per-app entry yet). The plugin then reports `enabled` (the per-app
+    default), or `disabledForUser` when notifications are off for all apps (`ToastEnabled` = 0
+    under `HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications`) and
+    `disabledByGroupPolicy` under the "Turn off toast notifications" policy.
+  * **`quiet` does not reflect Do Not Disturb or Focus on Windows 11** (or Windows Server
+    2025): with Do Not Disturb on, it reports `none`. Windows has no documented API for the Do
+    Not Disturb state (`FocusSessionManager` covers Focus sessions only), and the plugin does
+    not use undocumented ones. `quiet` covers full-screen apps, presentation mode and a locked
+    PC.
 * Example: a "Background button toast" (Accept in the foreground, Decline in the background,
   both logged; a Decline that starts the closed app is handled without a window and logged on
   the next start) and a "Toast setting" button; the setting is also read on resume.
-* Not yet tested live: background buttons, the window hold and `getToastSetting` are covered by
-  Dart and native unit tests and a Windows build.
+* Tested on a Windows Server 2025 VM (unpackaged): background presses with the app running and
+  closed (the closed app started hidden, handled the press and exited, with no window or
+  taskbar button), Accept with the app running and closed, and `disabledForApplication` /
+  `disabledForUser`.
 
 ## 0.4.2
 
