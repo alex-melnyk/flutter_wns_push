@@ -65,6 +65,9 @@ const char* ChannelFailureCode(HRESULT hr);
 // - kColdStart: the click started the process; the runner shows the window.
 // - kNoWindow: no top-level window (headless engine), or it was destroyed
 //   while the click was handled.
+// - kSkipped: a background activation (a WnsToastButton.background button,
+//   or arguments that start with kBackgroundArgumentsPrefix); the window is
+//   left as it is.
 enum class BringToFrontResult {
   kNone,
   kBrought,
@@ -73,6 +76,7 @@ enum class BringToFrontResult {
   kColdStart,
   kNoWindow,
   kNotShown,
+  kSkipped,
 };
 const char* BringToFrontResultName(BringToFrontResult result);
 
@@ -109,12 +113,64 @@ constexpr int64_t kPushRegisterRetryIntervalMs = 5000;
 bool ShouldRetryPushRegister(int64_t now_ms, int64_t last_attempt_ms,
                              int64_t interval_ms);
 
-// Whether a toast click brings the app window forward: only when the option
-// is on, the click did not start the process (the cold-start click is left
-// to the runner, as before) and there is a window. Returns kBrought for "go
-// ahead", otherwise why not.
+// Whether a toast click brings the app window forward: never for a
+// background activation (kSkipped); otherwise only when the option is on,
+// the click did not start the process (the cold-start click is left to the
+// runner, as before) and there is a window. Returns kBrought for "go ahead",
+// otherwise why not.
 BringToFrontResult DecideBringToFront(bool enabled, bool cold_start_pending,
-                                      bool has_window);
+                                      bool has_window, bool background = false);
+
+// ---------------------------------------------------------------------------
+// Background activations.
+
+// The prefix that marks the arguments of a background activation. The plugin
+// writes it in front of the arguments of a WnsToastButton.background button
+// (activationType="background"); hand-written toast XML (also in a wns/toast
+// push) can use it the same way. Windows calls the toast activator for a
+// background activation exactly as for a click, so this prefix is the only
+// way to tell them apart. It is removed before the arguments reach Dart.
+constexpr wchar_t kBackgroundArgumentsPrefix[] = L"__wns_background:";
+constexpr char kBackgroundArgumentsPrefixUtf8[] = "__wns_background:";
+
+// Removes kBackgroundArgumentsPrefix from the start of `arguments` (exact
+// case). Returns true when it was there: the activation is a background one.
+bool StripBackgroundMarker(std::wstring* arguments);
+
+// ---------------------------------------------------------------------------
+// Toast setting and the user's notification state (getToastSetting).
+
+// ToastNotifier.Setting (Windows.UI.Notifications.NotificationSetting) as
+// sent to Dart: 0 "enabled", 1 "disabledForApplication", 2 "disabledForUser",
+// 3 "disabledByGroupPolicy", 4 "disabledByManifest", anything else "unknown".
+const char* ToastSettingName(int setting);
+
+// ToastNotifier.Setting throws HRESULT_FROM_WIN32(ERROR_NOT_FOUND)
+// (0x80070490) when Windows has no per-app notification entry yet: an
+// unpackaged app that has not shown a toast since it was installed. The
+// per-app setting is then the default (on).
+bool IsToastSettingNotFound(HRESULT hr);
+
+// The setting to report in that case, from the user's and the policy's
+// switches for all apps (absent values are std::nullopt):
+// - `no_toast_policy`: NoToastApplicationNotification under
+//   Software\Policies\Microsoft\Windows\CurrentVersion\PushNotifications
+//   (HKCU or HKLM, the "Turn off toast notifications" policy); 1 gives
+//   "disabledByGroupPolicy";
+// - `toast_enabled`: ToastEnabled under
+//   HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications, which
+//   Settings > System > Notifications writes; 0 gives "disabledForUser".
+// Otherwise "enabled".
+const char* DefaultToastSettingName(std::optional<unsigned long> no_toast_policy,
+                                    std::optional<unsigned long> toast_enabled);
+
+// SHQueryUserNotificationState (QUERY_USER_NOTIFICATION_STATE) as sent to
+// Dart: QUNS_ACCEPTS_NOTIFICATIONS (5) "none"; QUNS_NOT_PRESENT (1: locked,
+// screen saver, inactive user session) and QUNS_BUSY (2) "busy";
+// QUNS_RUNNING_D3D_FULL_SCREEN (3) and QUNS_APP (7, a full-screen Store app)
+// "fullScreen"; QUNS_PRESENTATION_MODE (4) "presentation"; QUNS_QUIET_TIME
+// (6) "quietTime"; anything else "unknown".
+const char* UserNotificationStateName(int state);
 
 // The ShowWindow command that makes a top-level window visible before it is
 // brought forward: SW_RESTORE when minimized, SW_SHOW when hidden, and -1

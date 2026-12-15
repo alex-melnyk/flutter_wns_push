@@ -198,7 +198,88 @@ TEST(DecideBringToFront, NoWindow) {
             BringToFrontResult::kNoWindow);
 }
 
+TEST(DecideBringToFront, BackgroundActivationIsAlwaysSkipped) {
+  EXPECT_EQ(DecideBringToFront(true, false, true, true),
+            BringToFrontResult::kSkipped);
+  EXPECT_EQ(DecideBringToFront(false, false, true, true),
+            BringToFrontResult::kSkipped);
+  EXPECT_EQ(DecideBringToFront(true, true, true, true),
+            BringToFrontResult::kSkipped);
+  EXPECT_EQ(DecideBringToFront(true, false, false, true),
+            BringToFrontResult::kSkipped);
+}
+
+// --- StripBackgroundMarker -------------------------------------------------
+
+TEST(StripBackgroundMarker, RemovesTheMarker) {
+  std::wstring arguments = L"__wns_background:action=decline";
+  EXPECT_TRUE(StripBackgroundMarker(&arguments));
+  EXPECT_EQ(arguments, L"action=decline");
+  std::wstring empty = L"__wns_background:";
+  EXPECT_TRUE(StripBackgroundMarker(&empty));
+  EXPECT_EQ(empty, L"");
+}
+
+TEST(StripBackgroundMarker, LeavesOtherArgumentsAlone) {
+  for (const wchar_t* text :
+       {L"", L"action=accept", L"__wns_background", L"__WNS_BACKGROUND:x",
+        L"x__wns_background:", L" __wns_background:x"}) {
+    std::wstring arguments = text;
+    EXPECT_FALSE(StripBackgroundMarker(&arguments));
+    EXPECT_EQ(arguments, text);
+  }
+  EXPECT_FALSE(StripBackgroundMarker(nullptr));
+}
+
+// --- Toast setting and notification state ----------------------------------
+
+TEST(ToastSettingName, NamesEveryNotificationSetting) {
+  EXPECT_STREQ(ToastSettingName(0), "enabled");
+  EXPECT_STREQ(ToastSettingName(1), "disabledForApplication");
+  EXPECT_STREQ(ToastSettingName(2), "disabledForUser");
+  EXPECT_STREQ(ToastSettingName(3), "disabledByGroupPolicy");
+  EXPECT_STREQ(ToastSettingName(4), "disabledByManifest");
+  EXPECT_STREQ(ToastSettingName(5), "unknown");
+  EXPECT_STREQ(ToastSettingName(-1), "unknown");
+}
+
+TEST(IsToastSettingNotFound, OnlyElementNotFound) {
+  EXPECT_TRUE(IsToastSettingNotFound(static_cast<HRESULT>(0x80070490)));
+  EXPECT_TRUE(IsToastSettingNotFound(HRESULT_FROM_WIN32(ERROR_NOT_FOUND)));
+  EXPECT_FALSE(IsToastSettingNotFound(S_OK));
+  EXPECT_FALSE(IsToastSettingNotFound(E_ACCESSDENIED));
+  EXPECT_FALSE(IsToastSettingNotFound(HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)));
+}
+
+TEST(DefaultToastSettingName, NoPerAppEntryIsEnabledByDefault) {
+  EXPECT_STREQ(DefaultToastSettingName(std::nullopt, std::nullopt), "enabled");
+  EXPECT_STREQ(DefaultToastSettingName(std::nullopt, 1), "enabled");
+  EXPECT_STREQ(DefaultToastSettingName(0, std::nullopt), "enabled");
+}
+
+TEST(DefaultToastSettingName, GlobalSwitchesStillApply) {
+  EXPECT_STREQ(DefaultToastSettingName(std::nullopt, 0), "disabledForUser");
+  EXPECT_STREQ(DefaultToastSettingName(1, std::nullopt),
+               "disabledByGroupPolicy");
+  // The policy wins over the user's switch.
+  EXPECT_STREQ(DefaultToastSettingName(1, 0), "disabledByGroupPolicy");
+  EXPECT_STREQ(DefaultToastSettingName(0, 0), "disabledForUser");
+}
+
+TEST(UserNotificationStateName, MapsEveryQunsValue) {
+  EXPECT_STREQ(UserNotificationStateName(1), "busy");  // QUNS_NOT_PRESENT
+  EXPECT_STREQ(UserNotificationStateName(2), "busy");  // QUNS_BUSY
+  EXPECT_STREQ(UserNotificationStateName(3), "fullScreen");
+  EXPECT_STREQ(UserNotificationStateName(4), "presentation");
+  EXPECT_STREQ(UserNotificationStateName(5), "none");  // accepts notifications
+  EXPECT_STREQ(UserNotificationStateName(6), "quietTime");
+  EXPECT_STREQ(UserNotificationStateName(7), "fullScreen");  // QUNS_APP
+  EXPECT_STREQ(UserNotificationStateName(0), "unknown");
+  EXPECT_STREQ(UserNotificationStateName(8), "unknown");
+}
+
 TEST(BringToFrontResultName, NamesEveryResult) {
+  EXPECT_STREQ(BringToFrontResultName(BringToFrontResult::kSkipped), "skipped");
   EXPECT_STREQ(BringToFrontResultName(BringToFrontResult::kNone), "none");
   EXPECT_STREQ(BringToFrontResultName(BringToFrontResult::kBrought), "brought");
   EXPECT_STREQ(BringToFrontResultName(BringToFrontResult::kRefused), "refused");

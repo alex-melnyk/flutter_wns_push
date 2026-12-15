@@ -1,3 +1,49 @@
+## 0.5.0
+
+* **New: background toast buttons.** `WnsToastButton.background(content, arguments:, inputId:,
+  image:)` writes `activationType="background"`. A press reports its arguments and input values
+  like a click, but never brings the window forward, even with
+  `setBringToFrontOnToastClick(true)`. Windows calls the same toast activator for background
+  and foreground activations, so the plugin marks a background button's arguments with a
+  reserved prefix, `__wns_background:` (`FlutterWnsPush.backgroundArgumentsPrefix`), in the
+  toast XML and removes it before reporting. Hand-written toast XML (also from a `wns/toast`
+  push) can use the same prefix. The press arrives with the new
+  `WnsToastActivation.background == true` and `bringToFront == 'skipped'` (a new
+  `bringToFrontResult` value).
+* **New: a background press that starts the closed app keeps the window hidden.** When the
+  process was started for a toast click, the plugin holds the top-level window from the moment
+  it loads: it drops `SWP_SHOWWINDOW` from `WM_WINDOWPOSCHANGING` (a top-level window procedure
+  delegate), so the runner's `Show()` on the first frame does not show it. A normal click (or
+  no click within 10 seconds) ends the hold and shows the window; a background press keeps it.
+  `getInitialActivation()` then reports `toast.background == true`: the app handles the press
+  and exits. `FlutterWnsPush.showHeldWindow()` shows the window after all, and a later normal
+  click also ends the hold. `getStatus()` reports `windowHeld`. This needs the runner of current
+  Flutter templates (window shown on the first frame).
+* **New: `getToastSetting()`** returns a `WnsToastSetting`: `setting`
+  (`WnsToastNotificationSetting`, from `ToastNotifier.Setting`: `enabled`,
+  `disabledForApplication`, `disabledForUser`, `disabledByGroupPolicy`, `disabledByManifest`,
+  `unknown`), `quiet` (`WnsQuietState`, from `SHQueryUserNotificationState`: `none`, `busy`,
+  `fullScreen`, `presentation`, `quietTime`, `unknown`) and `error`. Read on each call; no
+  polling, no events. `getStatus()` reports the same values as `toastSetting` and
+  `userNotificationState`.
+  * Before the app has shown its first toast, `ToastNotifier.Setting` fails with `0x80070490`
+    (Windows has no per-app entry yet). The plugin then reports `enabled` (the per-app
+    default), or `disabledForUser` when notifications are off for all apps (`ToastEnabled` = 0
+    under `HKCU\Software\Microsoft\Windows\CurrentVersion\PushNotifications`) and
+    `disabledByGroupPolicy` under the "Turn off toast notifications" policy.
+  * **`quiet` does not reflect Do Not Disturb or Focus on Windows 11** (or Windows Server
+    2025): with Do Not Disturb on, it reports `none`. Windows has no documented API for the Do
+    Not Disturb state (`FocusSessionManager` covers Focus sessions only), and the plugin does
+    not use undocumented ones. `quiet` covers full-screen apps, presentation mode and a locked
+    PC.
+* Example: a "Background button toast" (Accept in the foreground, Decline in the background,
+  both logged; a Decline that starts the closed app is handled without a window and logged on
+  the next start) and a "Toast setting" button; the setting is also read on resume.
+* Tested on a Windows Server 2025 VM (unpackaged): background presses with the app running and
+  closed (the closed app started hidden, handled the press and exited, with no window or
+  taskbar button), Accept with the app running and closed, and `disabledForApplication` /
+  `disabledForUser`.
+
 ## 0.4.2
 
 * Docs only; no code change. The docs now match 0.4.1:

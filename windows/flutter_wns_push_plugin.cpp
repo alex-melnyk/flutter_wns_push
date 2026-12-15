@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include <appmodel.h>
+#include <shellapi.h>
 #include <MddBootstrap.h>
 
 #include <winrt/Windows.Data.Xml.Dom.h>
@@ -201,6 +202,40 @@ toasts::NotificationData MakeProgressData(const ToastProgressValues& progress,
   return data;
 }
 
+// A REG_DWORD value, or std::nullopt when the key or value is missing or of
+// another type.
+std::optional<unsigned long> ReadRegistryDword(HKEY root, const wchar_t* key,
+                                               const wchar_t* name) {
+  DWORD data = 0;
+  DWORD size = sizeof(data);
+  if (::RegGetValueW(root, key, name, RRF_RT_REG_DWORD, nullptr, &data,
+                     &size) != ERROR_SUCCESS) {
+    return std::nullopt;
+  }
+  return data;
+}
+
+// The "Turn off toast notifications" policy (user, then machine).
+std::optional<unsigned long> ReadNoToastPolicy() {
+  constexpr wchar_t kKey[] =
+      L"Software\\Policies\\Microsoft\\Windows\\CurrentVersion\\PushNotifications";
+  if (auto user = ReadRegistryDword(HKEY_CURRENT_USER, kKey,
+                                    L"NoToastApplicationNotification")) {
+    return user;
+  }
+  return ReadRegistryDword(HKEY_LOCAL_MACHINE, kKey,
+                           L"NoToastApplicationNotification");
+}
+
+// The user's switch for all apps' notifications (Settings > System >
+// Notifications).
+std::optional<unsigned long> ReadUserToastEnabled() {
+  return ReadRegistryDword(
+      HKEY_CURRENT_USER,
+      L"Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications",
+      L"ToastEnabled");
+}
+
 EncodableValue HResultDetails(HRESULT hr) {
   return EncodableValue(EncodableMap{
       {EncodableValue("hresult"), EncodableValue(HResultToString(hr))},
@@ -221,6 +256,11 @@ struct ToastForeground {
   // into its frame window.
   std::atomic<HWND> view{nullptr};
   std::atomic<BringToFrontResult> last_result{BringToFrontResult::kNone};
+  // The plugin keeps the top-level window hidden: set at a toast cold start
+  // until the click is known, and kept after a background one (see
+  // FlutterWnsPushPlugin::OnTopLevelWindowMessage). A click that brings the
+  // window forward ends it.
+  std::atomic<bool> hold_window{false};
 };
 
 // What a toast click did to the app window, for the click event, getStatus()
@@ -286,8 +326,9 @@ bool WaitUntil(Done done, unsigned wait_ms) {
 // (CoAllowSetForegroundWindow) for this click; the right is the process's,
 // so it is used here, synchronously, while the shell's click is still the
 // latest input. The waits below block this COM thread only, never the
-// platform (UI) thread.
-BringToFrontReport BringWindowToFront(ToastForeground& state) {
+// platform (UI) thread. A background activation leaves the window alone
+// (kSkipped).
+BringToFrontReport BringWindowToFront(ToastForeground& state, bool background) {
   BringToFrontReport report;
   report.foreground_app = WindowProcessName(::GetForegroundWindow());
   const HWND view = state.view.load();
@@ -309,11 +350,14 @@ BringToFrontReport BringWindowToFront(ToastForeground& state) {
   report.window_before = window_state();
   report.result =
       DecideBringToFront(state.enabled.load(), state.cold_start_pending.load(),
-                         root != nullptr);
+                         root != nullptr, background);
   if (report.result != BringToFrontResult::kBrought) {
     report.window_after = window_state();
     return report;
   }
+  // A click that brings the window forward ends a hold left by a background
+  // cold start, so that the show below is not blocked.
+  state.hold_window.store(false);
   // Show it first: restore it when minimized, show it when hidden (for
   // example in the tray). ShowWindowAsync: the window belongs to the
   // platform thread, and a synchronous ShowWindow from this thread would
@@ -443,6 +487,14 @@ struct FlutterWnsPushPlugin::Impl {
   // after a click that did bring the window forward, so that repeated
   // refusals do not keep overwriting other errors.
   bool foreground_refusal_recorded = false;
+  // A show of the top-level window was blocked while the window was held
+  // (ToastForeground::hold_window), and which window it was. On the platform
+  // thread only.
+  bool show_held = false;
+  HWND held_window = nullptr;
+  // The top-level window procedure delegate (OnTopLevelWindowMessage).
+  flutter::PluginRegistrarWindows* registrar = nullptr;
+  int window_proc_id = -1;
 
   // --- What started the process ---
   EncodableMap initial_activation;
@@ -504,6 +556,16 @@ void FlutterWnsPushPlugin::RegisterWithRegistrar(
   if (flutter::FlutterView* view = registrar->GetView()) {
     plugin->impl_->foreground->view.store(view->GetNativeWindow());
   }
+  // Keeps the window hidden during a toast cold start until the click is
+  // known, and after a background one. The runner shows its window on the
+  // first frame, after the plugins are registered, so the delegate sees
+  // that show.
+  plugin->impl_->registrar = registrar;
+  plugin->impl_->window_proc_id = registrar->RegisterTopLevelWindowProcDelegate(
+      [plugin_ptr](HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+        return plugin_ptr->OnTopLevelWindowMessage(hwnd, message, wparam,
+                                                   lparam);
+      });
 
   registrar->AddPlugin(std::move(plugin));
 }
@@ -517,6 +579,10 @@ FlutterWnsPushPlugin::FlutterWnsPushPlugin()
 FlutterWnsPushPlugin::~FlutterWnsPushPlugin() {
   // Stop delivering callbacks first: anything posted after this is dropped.
   dispatcher_->Shutdown();
+  if (impl_->registrar && impl_->window_proc_id >= 0) {
+    impl_->registrar->UnregisterTopLevelWindowProcDelegate(
+        impl_->window_proc_id);
+  }
   impl_->toast_activator.Revoke();
 
   if (impl_->bootstrapped) {
@@ -560,6 +626,9 @@ void FlutterWnsPushPlugin::Initialize() {
   //    COM waits for it to deliver the click.
   s.toast_cold_start = IsToastActivationCommandLine(::GetCommandLineW());
   s.foreground->cold_start_pending.store(s.toast_cold_start);
+  // Until the click is known it may be a background one, which must not
+  // show the window (see OnTopLevelWindowMessage).
+  s.foreground->hold_window.store(s.toast_cold_start);
   InitializeToasts();
 
   // 2. What started the process. A toast click arrives through the activator
@@ -659,10 +728,14 @@ void FlutterWnsPushPlugin::InitializeToasts() {
                                                    UserInput user_input) {
           // A COM thread, inside Activate(): bring the window forward now,
           // while Windows allows it, then hand the click to the platform
-          // thread.
-          const BringToFrontReport report = BringWindowToFront(*foreground);
+          // thread. A background activation (marked by the plugin in the
+          // button's arguments) leaves the window alone.
+          const bool background = StripBackgroundMarker(&arguments);
+          const BringToFrontReport report =
+              BringWindowToFront(*foreground, background);
           foreground->last_result.store(report.result);
           EncodableMap details{
+              {EncodableValue("background"), EncodableValue(background)},
               {EncodableValue("bringToFront"),
                EncodableValue(BringToFrontResultName(report.result))},
               {EncodableValue("bringToFrontError"),
@@ -753,11 +826,100 @@ void FlutterWnsPushPlugin::ResolveInitialActivation(EncodableMap activation) {
   s.foreground->cold_start_pending.store(false);
   s.initial_activation = std::move(activation);
   s.initial_activation_ready = true;
+  // A background cold start keeps the window hidden (until a click brings it
+  // forward or the app calls showHeldWindow); anything else shows it now if
+  // the runner already tried to.
+  const auto background = s.initial_activation.find(EncodableValue("background"));
+  const bool is_background =
+      background != s.initial_activation.end() &&
+      std::get_if<bool>(&background->second) != nullptr &&
+      std::get<bool>(background->second);
+  if (!is_background) {
+    ReleaseWindowHold();
+  }
   auto pending = std::move(s.pending_initial_results);
   s.pending_initial_results.clear();
   for (auto& result : pending) {
     result->Success(EncodableValue(s.initial_activation));
   }
+}
+
+std::optional<LRESULT> FlutterWnsPushPlugin::OnTopLevelWindowMessage(
+    HWND hwnd, UINT message, WPARAM /*wparam*/, LPARAM lparam) {
+  Impl& s = *impl_;
+  if (message != WM_WINDOWPOSCHANGING || !s.foreground->hold_window.load()) {
+    return std::nullopt;
+  }
+  auto* pos = reinterpret_cast<WINDOWPOS*>(lparam);
+  if (pos != nullptr && (pos->flags & SWP_SHOWWINDOW) != 0) {
+    // Keep the window hidden: ShowWindow (the runner's Show() on the first
+    // frame) goes through SetWindowPos with SWP_SHOWWINDOW, and a window
+    // procedure may drop that flag here. Do not activate or reorder the
+    // hidden window either, so that it does not take the keyboard focus.
+    pos->flags &= ~static_cast<UINT>(SWP_SHOWWINDOW);
+    pos->flags |= SWP_NOACTIVATE | SWP_NOZORDER;
+    s.show_held = true;
+    s.held_window = hwnd;
+  }
+  // Let the runner and Windows handle the (changed) message as usual.
+  return std::nullopt;
+}
+
+bool FlutterWnsPushPlugin::ReleaseWindowHold() {
+  Impl& s = *impl_;
+  const bool was_held = s.foreground->hold_window.exchange(false);
+  const HWND window = s.held_window;
+  const bool replay = was_held && s.show_held && window && ::IsWindow(window);
+  s.show_held = false;
+  s.held_window = nullptr;
+  if (replay) {
+    // The show that was blocked: the runner's Show() is
+    // ShowWindow(SW_SHOWNORMAL).
+    ::ShowWindow(window, SW_SHOWNORMAL);
+    ::SetForegroundWindow(window);
+  }
+  return was_held;
+}
+
+EncodableMap FlutterWnsPushPlugin::ToastSettingMap() const {
+  const Impl& s = *impl_;
+  std::string setting = "unknown";
+  std::string quiet = "unknown";
+  std::string error;
+  if (s.app_user_model_id.empty()) {
+    error = "ToastNotifier.Setting: no AppUserModelID" +
+            (s.toast_setup_error.empty() ? std::string()
+                                         : " (" + s.toast_setup_error + ")");
+  } else {
+    try {
+      const auto notifier = toasts::ToastNotificationManager::CreateToastNotifier(
+          winrt::hstring(s.app_user_model_id));
+      setting = ToastSettingName(static_cast<int>(notifier.Setting()));
+    } catch (const winrt::hresult_error& e) {
+      if (IsToastSettingNotFound(e.code())) {
+        // No per-app entry yet (no toast shown since install): the app's own
+        // switch is at its default (on), so only the switches for all apps
+        // apply.
+        setting = DefaultToastSettingName(ReadNoToastPolicy(),
+                                          ReadUserToastEnabled());
+      } else {
+        error = "ToastNotifier.Setting: " + ErrorText(e);
+      }
+    }
+  }
+  QUERY_USER_NOTIFICATION_STATE state{};
+  const HRESULT hr = ::SHQueryUserNotificationState(&state);
+  if (SUCCEEDED(hr)) {
+    quiet = UserNotificationStateName(static_cast<int>(state));
+  } else {
+    if (!error.empty()) error += "; ";
+    error += "SHQueryUserNotificationState: " + HResultToString(hr);
+  }
+  return EncodableMap{
+      {EncodableValue("setting"), EncodableValue(setting)},
+      {EncodableValue("quiet"), EncodableValue(quiet)},
+      {EncodableValue("error"), EncodableValue(error)},
+  };
 }
 
 void FlutterWnsPushPlugin::InitializePush() {
@@ -880,7 +1042,7 @@ EncodableMap FlutterWnsPushPlugin::Status() const {
   const Impl& s = *impl_;
   const std::wstring current_app_id =
       CurrentToastAppId(s.packaged, s.exe_path, s.app_user_model_id);
-  return EncodableMap{
+  EncodableMap status{
       {EncodableValue("windowsAppSdk"),
        EncodableValue(WNS_WINAPPSDK_FOUNDATION_VERSION)},
       {EncodableValue("bootstrapResult"),
@@ -918,8 +1080,17 @@ EncodableMap FlutterWnsPushPlugin::Status() const {
        EncodableValue(s.foreground->enabled.load())},
       {EncodableValue("bringToFrontResult"),
        EncodableValue(BringToFrontResultName(s.foreground->last_result.load()))},
+      {EncodableValue("windowHeld"),
+       EncodableValue(s.foreground->hold_window.load())},
       {EncodableValue("lastError"), EncodableValue(s.last_error)},
   };
+  // The current toast setting and notification state (read now).
+  const EncodableMap setting = ToastSettingMap();
+  status[EncodableValue("toastSetting")] =
+      setting.at(EncodableValue("setting"));
+  status[EncodableValue("userNotificationState")] =
+      setting.at(EncodableValue("quiet"));
+  return status;
 }
 
 void FlutterWnsPushPlugin::HandleMethodCall(
@@ -962,6 +1133,15 @@ void FlutterWnsPushPlugin::HandleMethodCall(
     result->Success();
   } else if (method == "getStatus") {
     result->Success(EncodableValue(Status()));
+  } else if (method == "getToastSetting") {
+    EncodableMap setting = ToastSettingMap();
+    const std::string* error = GetString(setting, "error");
+    if (error && !error->empty()) {
+      s.RecordError("getToastSetting", *error);
+    }
+    result->Success(EncodableValue(std::move(setting)));
+  } else if (method == "showHeldWindow") {
+    result->Success(EncodableValue(ReleaseWindowHold()));
   } else if (method == "createChannel") {
     const std::string* remote_id = args ? GetString(*args, "remoteId") : nullptr;
     if (!remote_id) {

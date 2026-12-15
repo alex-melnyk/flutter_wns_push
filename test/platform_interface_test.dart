@@ -124,6 +124,8 @@ void main() {
     );
     expect(base.clearBadge, throwsUnimplementedError);
     expect(base.getToastClickSupport, throwsUnimplementedError);
+    expect(base.getToastSetting, throwsUnimplementedError);
+    expect(base.showHeldWindow, throwsUnimplementedError);
     expect(
       () => base.setBringToFrontOnToastClick(false),
       throwsUnimplementedError,

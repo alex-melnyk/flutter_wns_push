@@ -200,6 +200,32 @@ class WnsToastButton {
     this.image,
   }) : kind = 'foreground';
 
+  /// A button that is handled in the background: it reports [arguments] and
+  /// the input values like a click, but does not bring the app window
+  /// forward, even when `FlutterWnsPush.setBringToFrontOnToastClick` is on
+  /// (`activationType="background"`). Use it for actions that need no UI,
+  /// such as "Decline" or "Mark as read".
+  ///
+  /// While the app runs, the press arrives on
+  /// `FlutterWnsPush.onToastActivatedDetails` with
+  /// [WnsToastActivation.background] set and `bringToFront` `skipped`. When
+  /// the app is closed, Windows starts it as for any toast click, and
+  /// `FlutterWnsPush.getInitialActivation()` reports it with
+  /// [WnsToastActivation.background] set; the plugin keeps the window
+  /// hidden, so the app can handle the press and exit without showing UI.
+  /// See "Background buttons" in doc/client.md.
+  ///
+  /// The plugin marks the arguments with
+  /// `FlutterWnsPush.backgroundArgumentsPrefix` in the toast XML and removes
+  /// it before reporting. [inputId] and [image] work as for the default
+  /// constructor.
+  const WnsToastButton.background(
+    String this.content, {
+    this.arguments = '',
+    this.inputId,
+    this.image,
+  }) : kind = 'background';
+
   /// A button that dismisses the toast, handled by Windows (no click is
   /// reported). Without [content] Windows shows its own label.
   const WnsToastButton.dismiss({this.content})
@@ -218,7 +244,7 @@ class WnsToastButton {
       inputId = selectionId,
       image = null;
 
-  /// `foreground`, `dismiss` or `snooze`.
+  /// `foreground`, `background`, `dismiss` or `snooze`.
   final String kind;
   final String? content;
   final String arguments;
@@ -228,7 +254,7 @@ class WnsToastButton {
   Map<String, Object?> toMap() => {
     'kind': kind,
     'content': ?content,
-    if (kind == 'foreground') 'arguments': arguments,
+    if (kind == 'foreground' || kind == 'background') 'arguments': arguments,
     'inputId': ?inputId,
     'image': ?image,
   };

@@ -55,12 +55,15 @@ const char* BringToFrontResultName(BringToFrontResult result) {
       return "noWindow";
     case BringToFrontResult::kNotShown:
       return "notShown";
+    case BringToFrontResult::kSkipped:
+      return "skipped";
   }
   return "none";
 }
 
 BringToFrontResult DecideBringToFront(bool enabled, bool cold_start_pending,
-                                      bool has_window) {
+                                      bool has_window, bool background) {
+  if (background) return BringToFrontResult::kSkipped;
   if (!enabled) return BringToFrontResult::kDisabled;
   if (cold_start_pending) return BringToFrontResult::kColdStart;
   if (!has_window) return BringToFrontResult::kNoWindow;
@@ -94,6 +97,61 @@ int WindowShowCommand(bool iconic, bool visible) {
 
 int WindowShowInactiveCommand(bool iconic, bool visible) {
   return iconic || !visible ? SW_SHOWNOACTIVATE : -1;
+}
+
+bool StripBackgroundMarker(std::wstring* arguments) {
+  const std::wstring_view prefix(kBackgroundArgumentsPrefix);
+  if (arguments == nullptr ||
+      std::wstring_view(*arguments).substr(0, prefix.size()) != prefix) {
+    return false;
+  }
+  arguments->erase(0, prefix.size());
+  return true;
+}
+
+const char* ToastSettingName(int setting) {
+  switch (setting) {
+    case 0:
+      return "enabled";
+    case 1:
+      return "disabledForApplication";
+    case 2:
+      return "disabledForUser";
+    case 3:
+      return "disabledByGroupPolicy";
+    case 4:
+      return "disabledByManifest";
+  }
+  return "unknown";
+}
+
+bool IsToastSettingNotFound(HRESULT hr) {
+  return hr == HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+}
+
+const char* DefaultToastSettingName(std::optional<unsigned long> no_toast_policy,
+                                    std::optional<unsigned long> toast_enabled) {
+  if (no_toast_policy && *no_toast_policy == 1) return "disabledByGroupPolicy";
+  if (toast_enabled && *toast_enabled == 0) return "disabledForUser";
+  return "enabled";
+}
+
+const char* UserNotificationStateName(int state) {
+  switch (state) {
+    case 1:  // QUNS_NOT_PRESENT
+    case 2:  // QUNS_BUSY
+      return "busy";
+    case 3:  // QUNS_RUNNING_D3D_FULL_SCREEN
+    case 7:  // QUNS_APP
+      return "fullScreen";
+    case 4:  // QUNS_PRESENTATION_MODE
+      return "presentation";
+    case 5:  // QUNS_ACCEPTS_NOTIFICATIONS
+      return "none";
+    case 6:  // QUNS_QUIET_TIME
+      return "quietTime";
+  }
+  return "unknown";
 }
 
 const char* WindowStateName(bool exists, bool visible, bool iconic) {

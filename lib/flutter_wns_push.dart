@@ -18,6 +18,18 @@ class FlutterWnsPush {
   static FlutterWnsPushPlatform get _platform =>
       FlutterWnsPushPlatform.instance;
 
+  /// The prefix that marks a background activation in toast `arguments`.
+  ///
+  /// [WnsToastButton.background] writes it for you. In hand-written toast
+  /// XML (local or sent by a `wns/toast` push), put it in front of the
+  /// `arguments` of an `<action activationType="background">` (or the
+  /// `launch` of a `<toast activationType="background">`) so that the plugin
+  /// treats the press as a background one: the window is not brought
+  /// forward, [WnsToastActivation.background] is `true`, and the prefix is
+  /// removed from [WnsToastActivation.arguments]. Do not start other
+  /// arguments with it.
+  static const String backgroundArgumentsPrefix = '__wns_background:';
+
   /// Whether the Windows App Runtime was found and push is supported in this
   /// process. `false` on other platforms, and when the runtime's Singleton
   /// package is missing ([WnsStatus.pushUnsupportedReason]).
@@ -66,8 +78,46 @@ class FlutterWnsPush {
   /// call waits (without blocking the UI). If the click does not arrive
   /// within 10 seconds, the kind is [WnsActivationKind.toast] with empty
   /// arguments, and the reason is in [WnsStatus.lastError].
+  ///
+  /// When a [WnsToastButton.background] button started the app,
+  /// `toast.background` is `true` and the plugin keeps the window hidden:
+  /// handle the press and exit, or call [showHeldWindow] to show the window
+  /// after all. See "Background buttons" in doc/client.md.
   static Future<WnsActivation> getInitialActivation() =>
       _platform.getInitialActivation();
+
+  /// Shows the app window that the plugin keeps hidden after a background
+  /// button started the app ([WnsStatus.windowHeld]), and ends that hold.
+  ///
+  /// The plugin hides the window only during a toast cold start: until the
+  /// click is known, and after a background one. Call this when the app
+  /// decides to show UI after all, for example when the background action
+  /// failed and needs the user. Later shows (by the runner or a window
+  /// package) are no longer blocked. Windows may refuse to bring it to the
+  /// foreground; it then still shows the window.
+  ///
+  /// Returns `true` when the window was held, `false` (and does nothing)
+  /// otherwise.
+  static Future<bool> showHeldWindow() => _platform.showHeldWindow();
+
+  /// Whether Windows shows this app's toasts ([WnsToastSetting.setting]),
+  /// and whether it shows banners now or only puts toasts in the
+  /// notification center ([WnsToastSetting.quiet]).
+  ///
+  /// The values are read on each call; Windows sends no event when they
+  /// change, so call it when the app starts and when it resumes (for
+  /// example from `AppLifecycleListener.onResume`), not in a loop. A value
+  /// that cannot be read is `unknown`, with the reason in
+  /// [WnsToastSetting.error] (also kept in [WnsStatus.lastError]).
+  /// [getStatus] reports the same values in [WnsStatus.toastSetting] and
+  /// [WnsStatus.userNotificationState]. No Windows App Runtime is needed.
+  ///
+  /// It also works before the app has shown its first toast (see
+  /// [WnsToastNotificationSetting]). [WnsToastSetting.quiet] does not reflect
+  /// Do Not Disturb or Focus on Windows 11: Windows has no documented API
+  /// for that state (see [WnsQuietState]).
+  static Future<WnsToastSetting> getToastSetting() =>
+      _platform.getToastSetting();
 
   /// Shows a local toast. Pass [xml] for a full toast payload, or
   /// [title]/[body]; [arguments] comes back in [onToastActivated] when the
@@ -302,13 +352,14 @@ class FlutterWnsPush {
   /// flashes, and [WnsToastActivation.bringToFront] of the click reports
   /// `refused`.
   ///
-  /// Turn it off when the app decides itself what a click shows, for example
-  /// for a toast that should only update state in the background. Toasts
-  /// with `activationType="background"` in their XML also call the toast
-  /// activator and cannot be told apart from a normal click; the typed
-  /// [WnsToast] has no such buttons. The value is per process and is not
-  /// stored: set it on every start. See [WnsStatus.bringToFrontOnToastClick]
-  /// and [WnsStatus.bringToFrontResult].
+  /// Turn it off when the app decides itself what a click shows. For a
+  /// single action that needs no UI, use [WnsToastButton.background]
+  /// instead: it never brings the window forward, whatever this setting.
+  /// In hand-written toast XML, `activationType="background"` alone cannot
+  /// be told apart from a click (Windows calls the same activator); start
+  /// the `arguments` with [backgroundArgumentsPrefix] to mark it. The value
+  /// is per process and is not stored: set it on every start. See
+  /// [WnsStatus.bringToFrontOnToastClick] and [WnsStatus.bringToFrontResult].
   static Future<void> setBringToFrontOnToastClick(bool enabled) =>
       _platform.setBringToFrontOnToastClick(enabled);
 
