@@ -57,9 +57,10 @@ const char* ChannelFailureCode(HRESULT hr);
 // What happened to the app window on the latest toast click, reported in
 // getStatus() as "bringToFrontResult".
 // - kNone: no toast click yet in this process.
-// - kBrought: SetForegroundWindow succeeded.
-// - kRefused: SetForegroundWindow returned FALSE (Windows only flashed the
-//   taskbar button).
+// - kBrought: the window is shown and is the foreground window.
+// - kRefused: the window is shown, but Windows did not make it the
+//   foreground window (it only flashed the taskbar button).
+// - kNotShown: the window did not become visible and restored in time.
 // - kDisabled: turned off with setBringToFrontOnToastClick(false).
 // - kColdStart: the click started the process; the runner shows the window.
 // - kNoWindow: no top-level window (headless engine, or it was destroyed).
@@ -70,8 +71,30 @@ enum class BringToFrontResult {
   kDisabled,
   kColdStart,
   kNoWindow,
+  kNotShown,
 };
 const char* BringToFrontResultName(BringToFrontResult result);
+
+// The result of an attempt, from the window's state after it: kNotShown
+// when it is not visible or still minimized, kBrought when it is the
+// foreground window, otherwise kRefused.
+BringToFrontResult BringToFrontOutcome(bool shown, bool is_foreground);
+
+// How long a toast click waits, inside Activate(), for the window to become
+// visible and restored after the asynchronous ShowWindow, and how often it
+// checks.
+constexpr unsigned kWindowShowWaitMs = 300;
+constexpr unsigned kWindowShowPollMs = 10;
+
+// Shortest time between two Register() retries made by isSupported() while
+// push is unsupported for missing runtime packages.
+constexpr int64_t kPushRegisterRetryIntervalMs = 5000;
+
+// Whether isSupported() may call Register() again at `now_ms`, after the
+// last attempt at `last_attempt_ms` (negative: none yet). Time in ms from
+// any monotonic clock.
+bool ShouldRetryPushRegister(int64_t now_ms, int64_t last_attempt_ms,
+                             int64_t interval_ms);
 
 // Whether a toast click brings the app window forward: only when the option
 // is on, the click did not start the process (the cold-start click is left

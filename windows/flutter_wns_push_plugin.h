@@ -56,11 +56,15 @@ class FlutterWnsPushPlugin : public flutter::Plugin {
   // What started the process when it was not a toast click: launch or push.
   flutter::EncodableMap ReadPushActivation();
   // A toast click, on the platform thread.
+  // `bring_to_front` (bringToFront, bringToFrontError, foregroundApp) is
+  // added to the click event.
   void OnToastActivated(const std::wstring& arguments,
-                        const UserInput& user_input);
+                        const UserInput& user_input,
+                        const flutter::EncodableMap& bring_to_front);
   // Puts a refused SetForegroundWindow of a toast click into lastError, once
   // until a later click succeeds. On the platform thread.
-  void NoteBringToFront(BringToFrontResult outcome);
+  void NoteBringToFront(BringToFrontResult outcome, unsigned long error,
+                        const std::string& foreground_app);
   // Sets the initial activation and answers waiting getInitialActivation
   // calls. Only the first call has an effect.
   void ResolveInitialActivation(flutter::EncodableMap activation);

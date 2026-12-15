@@ -2,29 +2,37 @@
 
 * **Fix: a toast click in the running app brings its window to the front.** Before, the window
   stayed behind other apps (or minimized) and Windows only flashed its taskbar button: Windows
-  lets the clicked app take the foreground only during the toast activator's `Activate()` call,
-  and `show()`/`focus()` from Dart after `onToastActivated` comes too late. The plugin now
-  restores the app's top-level window when it is minimized (shows it when hidden) and calls
-  `SetForegroundWindow` inside `Activate()`, before the click is passed to Dart. A click that
-  starts the closed app is unchanged (the runner shows the window).
+  lets the clicked app take the foreground for the toast activator's `Activate()` call, and
+  `show()`/`focus()` from Dart after `onToastActivated` comes too late. The plugin now, inside
+  `Activate()` and before the click is passed to Dart, restores the app's top-level window when
+  it is minimized or shows it when hidden (for example in the tray), waits up to 300 ms until it
+  is shown, and calls `SetForegroundWindow`. A click that starts the closed app is unchanged (the
+  runner shows the window).
 * **New: `setBringToFrontOnToastClick(bool)`** turns that off (it is on by default), for apps
   that decide themselves what a click shows. Per process, not stored. `getStatus()` reports
-  `bringToFrontOnToastClick` and `bringToFrontResult` (`none`, `brought`, `refused`, `disabled`,
-  `coldStart`, `noWindow`). When `SetForegroundWindow` is refused, `lastError` says so (once,
-  until a later click succeeds). Toasts with `activationType="background"` in hand-written XML
-  also reach the activator and cannot be told apart from a normal click; `WnsToast` has no such
-  buttons, and dismiss and snooze do not call the activator.
+  `bringToFrontOnToastClick` and `bringToFrontResult` (`none`, `brought`, `refused`,
+  `notShown`, `disabled`, `coldStart`, `noWindow`); `brought` means the window really is the
+  foreground window afterwards. Each click event also carries it:
+  `WnsToastActivation.bringToFront`, `bringToFrontError` (the error of a refused
+  `SetForegroundWindow`) and `foregroundApp` (the exe that was in front when the click came).
+  When the window is not brought forward, `lastError` says so (once, until a later click
+  succeeds). Toasts with `activationType="background"` in hand-written XML also reach the
+  activator and cannot be told apart from a normal click; `WnsToast` has no such buttons, and
+  dismiss and snooze do not call the activator.
 * Fix: when the channel request itself (the `CreateChannelAsync` result) fails with
   `0x80040154`, `createChannel` now fails with `unsupported` and "Windows App Runtime Singleton
-  package missing (0x80040154)", as for a failed `Register()`, and `isSupported()` is `false`
-  from then on, until a channel request succeeds. Other channel errors are still
-  `channel_failed` and are now also kept in `lastError`.
+  package missing (0x80040154)", as for a failed `Register()`. Push counts as not registered
+  again, so the next `isSupported()` or `createChannel` calls `Register()` again. Other channel
+  errors are still `channel_failed` and are now also kept in `lastError`.
 * Fix: after the Windows App Runtime is installed while the app runs, push works without a
   restart. `createChannel` used to answer `unsupported` at once once `Register()` had failed
-  with `0x80040154`; now it calls `Register()` again, and so does `isSupported()`. When it
-  succeeds, `pushRegistered` is `true`, `pushUnsupportedReason` is empty and `isSupported()` is
-  `true`. When the bootstrapper itself failed at start-up (no runtime at all), the app still has
-  to be restarted after installing the runtime; the `unsupported` message says so.
+  with `0x80040154`; now it calls `Register()` again, and so does `isSupported()` (on the
+  platform thread, at most once every 5 seconds). When it succeeds, `pushRegistered` is `true`,
+  `pushUnsupportedReason` is empty and `isSupported()` is `true`. When the bootstrapper itself
+  failed at start-up (no runtime at all), the app still has to be restarted after installing
+  the runtime; the `unsupported` message says so.
+* Example: the window opens at 1024x768, the remote ID field has a placeholder GUID, and each
+  toast click logs its bring-to-front result and refreshes the status line.
 
 ## 0.4.0
 

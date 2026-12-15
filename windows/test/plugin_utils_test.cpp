@@ -208,6 +208,41 @@ TEST(BringToFrontResultName, NamesEveryResult) {
                "coldStart");
   EXPECT_STREQ(BringToFrontResultName(BringToFrontResult::kNoWindow),
                "noWindow");
+  EXPECT_STREQ(BringToFrontResultName(BringToFrontResult::kNotShown),
+               "notShown");
+}
+
+// --- BringToFrontOutcome ---------------------------------------------------
+
+TEST(BringToFrontOutcome, BroughtOnlyWhenShownAndForeground) {
+  EXPECT_EQ(BringToFrontOutcome(true, true), BringToFrontResult::kBrought);
+}
+
+TEST(BringToFrontOutcome, ShownButNotForegroundIsRefused) {
+  EXPECT_EQ(BringToFrontOutcome(true, false), BringToFrontResult::kRefused);
+}
+
+TEST(BringToFrontOutcome, NotShownWins) {
+  EXPECT_EQ(BringToFrontOutcome(false, false), BringToFrontResult::kNotShown);
+  EXPECT_EQ(BringToFrontOutcome(false, true), BringToFrontResult::kNotShown);
+}
+
+// --- ShouldRetryPushRegister -----------------------------------------------
+
+TEST(ShouldRetryPushRegister, FirstAttemptAlwaysRuns) {
+  EXPECT_TRUE(ShouldRetryPushRegister(0, -1, kPushRegisterRetryIntervalMs));
+  EXPECT_TRUE(ShouldRetryPushRegister(123, -1, kPushRegisterRetryIntervalMs));
+}
+
+TEST(ShouldRetryPushRegister, WaitsForTheInterval) {
+  EXPECT_FALSE(ShouldRetryPushRegister(1000, 1000, 5000));
+  EXPECT_FALSE(ShouldRetryPushRegister(5999, 1000, 5000));
+  EXPECT_TRUE(ShouldRetryPushRegister(6000, 1000, 5000));
+  EXPECT_TRUE(ShouldRetryPushRegister(60000, 1000, 5000));
+}
+
+TEST(ShouldRetryPushRegister, IntervalIsAboutFiveSeconds) {
+  EXPECT_EQ(kPushRegisterRetryIntervalMs, 5000);
 }
 
 // --- WindowShowCommand -----------------------------------------------------

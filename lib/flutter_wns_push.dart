@@ -22,6 +22,13 @@ class FlutterWnsPush {
   /// process. `false` on other platforms, and when the runtime's Singleton
   /// package is missing ([WnsStatus.pushUnsupportedReason]).
   ///
+  /// While push is unsupported because the runtime's packages are missing,
+  /// this call tries `PushNotificationManager.Register()` again, so it turns
+  /// `true` once the runtime is installed while the app runs. The retry runs
+  /// on the platform thread, at most once every 5 seconds; calls in between
+  /// answer from the last result. When the bootstrapper failed at start-up
+  /// (no runtime at all), the app must be restarted after installing it.
+  ///
   /// Toasts do not depend on it: [showToast] and the other toast calls work
   /// without the Windows App Runtime. Check [WnsStatus.toastBackend] for them.
   static Future<bool> isSupported() => _platform.isSupported();

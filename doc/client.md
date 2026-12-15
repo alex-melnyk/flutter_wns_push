@@ -42,7 +42,7 @@ Object ID on the registration's Overview page gives 403.
 
 | Member | What it does |
 |---|---|
-| `isSupported()` | `true` when the runtime was found and push works in this process. Returns `false` (no exception) on other platforms. Toasts do not depend on it. |
+| `isSupported()` | `true` when the runtime was found and push works in this process. Returns `false` (no exception) on other platforms. While the runtime's packages are missing it calls `Register()` again, at most once every 5 seconds, so it turns `true` once the runtime is installed. Toasts do not depend on it. |
 | `getStatus()` | Diagnostics: bootstrap HRESULT, push registration, `toastBackend` (`classic` or `none`), `appUserModelId`, `currentAppUserModelId` and `appUserModelIdChanged` (see [below](#when-the-appusermodelid-changes)), `toastActivatorClsid`, `toastActivatorRegistered`, `bringToFrontOnToastClick` and `bringToFrontResult`, last error. Log it when something fails. |
 | `createChannel(remoteId)` | Returns `WnsChannel` with `uri` and `expiresAt`. Fails with `PlatformException` code `channel_failed` (the HRESULT is in `details['hresult']`), or `unsupported` when push is not available in this process. |
 | `onRawMessage` | Stream of raw payloads (decoded as UTF-8; invalid bytes become U+FFFD) while the app runs. |
@@ -185,15 +185,17 @@ This holds for local toasts and for toasts sent by a `wns/toast` push.
 
 ### Bringing the window to the front
 
-Windows lets the clicked app take the foreground only while the activator's `Activate()` call
-runs (the shell allows it just before the call). A `show()` or `focus()` from Dart after
-`onToastActivated` comes too late: Windows then only flashes the taskbar button. So, for a
-click in the running app, the plugin brings the window forward itself, on the COM thread and
-before the click is passed to Dart:
+The notification platform lets the clicked app take the foreground for the activator's
+`Activate()` call (`CoAllowSetForegroundWindow` on the COM server). A `show()` or `focus()` from
+Dart after `onToastActivated` can come too late: Windows then only flashes the taskbar button.
+So, for a click in the running app, the plugin brings the window forward itself, on the COM
+thread, inside `Activate()` and before the click is passed to Dart:
 
 1. it takes the top-level window of the Flutter view (`GetAncestor(view, GA_ROOT)`);
-2. restores it when minimized, or shows it when hidden;
-3. calls `SetForegroundWindow`.
+2. restores it when minimized, or shows it when hidden (for example in the tray), with
+   `ShowWindowAsync`, so that the COM thread never waits for a busy UI thread;
+3. waits up to 300 ms until the window is visible and not minimized;
+4. calls `SetForegroundWindow` and checks that the window really is in front.
 
 A click that starts the closed app is not touched: the runner shows the window, as before.
 
@@ -206,14 +208,35 @@ await FlutterWnsPush.setBringToFrontOnToastClick(false);
 
 The value applies to this process and is not stored; set it on every start, before the first
 click. `getStatus()` reports it as `bringToFrontOnToastClick`, and the outcome of the latest
-click as `bringToFrontResult`: `none` (no click yet), `brought`, `refused` (Windows refused
-`SetForegroundWindow`; `lastError` says so once), `disabled`, `coldStart` or `noWindow`
-(headless engine).
+click as `bringToFrontResult`:
+
+| Value | Meaning |
+|---|---|
+| `none` | No click yet. |
+| `brought` | The window is shown and is the foreground window. |
+| `refused` | The window is shown, but Windows did not let it take the foreground (it flashes the taskbar button). `lastError` says so once, with the error of `SetForegroundWindow` and the app that was in front. |
+| `notShown` | The window did not become visible and restored within 300 ms. |
+| `disabled` | Turned off with `setBringToFrontOnToastClick(false)`. |
+| `coldStart` | The click started the app. |
+| `noWindow` | No window (headless engine). |
+
+Each click event carries the same value, so a log line per click shows what happened:
+`WnsToastActivation.bringToFront`, `bringToFrontError` (`0x%08X` of a refused
+`SetForegroundWindow`, empty otherwise) and `foregroundApp` (exe name of the app that was in
+front when the click came).
 
 Toasts written as XML can have buttons with `activationType="background"`. On a desktop app
 they also call the activator, and the plugin cannot tell them apart from a normal click, so
 they bring the window forward too; turn the option off if the app uses them. `WnsToast` has no
 background buttons, and the dismiss and snooze buttons do not call the activator at all.
+
+Sources: [App notifications from UWP to WinUI migration](https://learn.microsoft.com/windows/apps/windows-app-sdk/migrate-to-windows-app-sdk/guides/toast-notifications)
+("You must bring your window to the foreground if desired"; its sample restores the window and
+calls `SetForegroundWindow`), and the toast activators of
+[Chromium](https://chromium.googlesource.com/chromium/src/+/main/chrome/notification_helper/notification_activator.cc)
+and [Firefox](https://searchfox.org/firefox-main/source/toolkit/mozapps/notificationserver/NotificationCallback.cpp)
+(the notification center grants the activator's process the right to set the foreground
+window).
 
 ## Toast name and icon (unpackaged apps)
 
