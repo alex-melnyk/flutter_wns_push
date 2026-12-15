@@ -291,6 +291,28 @@ TEST(WindowShowCommand, LeavesAShownWindowAsItIs) {
   EXPECT_EQ(WindowShowCommand(false, true), -1);
 }
 
+// --- WindowShowInactiveCommand ---------------------------------------------
+
+TEST(WindowShowInactiveCommand, ShowsWithoutActivation) {
+  EXPECT_EQ(WindowShowInactiveCommand(true, true), SW_SHOWNOACTIVATE);
+  EXPECT_EQ(WindowShowInactiveCommand(true, false), SW_SHOWNOACTIVATE);
+  EXPECT_EQ(WindowShowInactiveCommand(false, false), SW_SHOWNOACTIVATE);
+}
+
+TEST(WindowShowInactiveCommand, LeavesAShownWindowAsItIs) {
+  EXPECT_EQ(WindowShowInactiveCommand(false, true), -1);
+}
+
+// --- WindowStateName -------------------------------------------------------
+
+TEST(WindowStateName, NamesEveryState) {
+  EXPECT_STREQ(WindowStateName(false, true, true), "none");
+  EXPECT_STREQ(WindowStateName(true, true, true), "minimized");
+  EXPECT_STREQ(WindowStateName(true, false, true), "minimized");
+  EXPECT_STREQ(WindowStateName(true, false, false), "hidden");
+  EXPECT_STREQ(WindowStateName(true, true, false), "shown");
+}
+
 // --- IsAlreadyRegisteredResult ---------------------------------------------
 
 TEST(IsAlreadyRegisteredResult, AcceptsErrorAlreadyRegistered) {

@@ -59,7 +59,8 @@ class _HomePageState extends State<HomePage> {
             'toast clicked: ${a.arguments} ${a.userInput} '
             'front=${a.bringToFront}'
             '${a.bringToFrontError.isEmpty ? '' : ' (${a.bringToFrontError})'}'
-            '${a.foregroundApp.isEmpty ? '' : ' was=${a.foregroundApp}'}',
+            '${a.foregroundApp.isEmpty ? '' : ' was=${a.foregroundApp}'}'
+            '${a.windowBefore.isEmpty ? '' : ' window=${a.windowBefore}->${a.windowAfter}'}',
           );
           _refreshStatus();
         }),

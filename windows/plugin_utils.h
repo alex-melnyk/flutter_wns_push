@@ -121,6 +121,20 @@ BringToFrontResult DecideBringToFront(bool enabled, bool cold_start_pending,
 // when it is already shown.
 int WindowShowCommand(bool iconic, bool visible);
 
+// When a toast click did not bring the window forward, the ShowWindow
+// command that at least shows it without activation: SW_SHOWNOACTIVATE
+// (restores a minimized window, shows a hidden one), or -1 when it is
+// already shown.
+int WindowShowInactiveCommand(bool iconic, bool visible);
+
+// The state of the app window for the click event's windowBefore and
+// windowAfter: "none" (no window), "hidden", "minimized" or "shown".
+const char* WindowStateName(bool exists, bool visible, bool iconic);
+
+// How long a toast click waits for the window to be shown after the
+// fallback SW_SHOWNOACTIVATE (when the foreground was refused).
+constexpr unsigned kWindowShowInactiveWaitMs = 200;
+
 // Returns the string stored under `key`, or nullptr when the key is missing or
 // the value is not a string.
 const std::string* GetString(const flutter::EncodableMap& map, const char* key);

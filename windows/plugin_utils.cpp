@@ -92,6 +92,16 @@ int WindowShowCommand(bool iconic, bool visible) {
   return -1;
 }
 
+int WindowShowInactiveCommand(bool iconic, bool visible) {
+  return iconic || !visible ? SW_SHOWNOACTIVATE : -1;
+}
+
+const char* WindowStateName(bool exists, bool visible, bool iconic) {
+  if (!exists) return "none";
+  if (iconic) return "minimized";
+  return visible ? "shown" : "hidden";
+}
+
 const std::string* GetString(const flutter::EncodableMap& map,
                              const char* key) {
   auto it = map.find(flutter::EncodableValue(key));

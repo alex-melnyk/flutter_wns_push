@@ -33,6 +33,8 @@ class WnsToastActivation {
     this.bringToFront = '',
     this.bringToFrontError = '',
     this.foregroundApp = '',
+    this.windowBefore = '',
+    this.windowAfter = '',
   });
 
   factory WnsToastActivation.fromMap(Map<String, Object?> map) {
@@ -47,6 +49,8 @@ class WnsToastActivation {
       bringToFront: text('bringToFront'),
       bringToFrontError: text('bringToFrontError'),
       foregroundApp: text('foregroundApp'),
+      windowBefore: text('windowBefore'),
+      windowAfter: text('windowAfter'),
     );
   }
 
@@ -67,6 +71,16 @@ class WnsToastActivation {
   /// Exe file name of the app that was in the foreground when the click
   /// arrived, for diagnostics. Empty when unknown.
   final String foregroundApp;
+
+  /// The app window's state when the click arrived, for diagnostics:
+  /// `shown`, `minimized`, `hidden` or `none`. Empty when not reported.
+  final String windowBefore;
+
+  /// The app window's state after the click was handled, as
+  /// [windowBefore]. When the foreground is refused, the plugin still
+  /// restores and shows the window without activating it, so this is
+  /// normally `shown`.
+  final String windowAfter;
 
   @override
   String toString() => bringToFront.isEmpty

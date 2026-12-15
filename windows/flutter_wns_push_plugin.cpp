@@ -232,6 +232,10 @@ struct BringToFrontReport {
   // Exe file name of the process that owned the foreground window when the
   // click arrived (who Windows would have to take the foreground from).
   std::string foreground_app;
+  // WindowStateName of the app window when the click arrived and after it
+  // was handled, for diagnostics.
+  std::string window_before;
+  std::string window_after;
 };
 
 // Exe file name of the process that owns `window`, empty when unknown.
@@ -291,27 +295,31 @@ BringToFrontReport BringWindowToFront(ToastForeground& state) {
   if (root && !::IsWindow(root)) {
     root = nullptr;
   }
-  report.result =
-      DecideBringToFront(state.enabled.load(), state.cold_start_pending.load(),
-                         root != nullptr);
-  if (report.result != BringToFrontResult::kBrought) {
-    return report;
-  }
-  auto exists = [root]() { return ::IsWindow(root) != FALSE; };
+  auto exists = [root]() { return root && ::IsWindow(root) != FALSE; };
   auto is_shown = [root]() {
     return ::IsWindowVisible(root) != FALSE && ::IsIconic(root) == FALSE;
   };
   auto is_foreground = [root]() { return ::GetForegroundWindow() == root; };
-  auto outcome = [&]() {
+  auto window_state = [&]() {
     const bool alive = exists();
-    return BringToFrontOutcome(alive, alive && is_shown(),
-                               alive && is_foreground());
+    return std::string(WindowStateName(alive,
+                                       alive && ::IsWindowVisible(root),
+                                       alive && ::IsIconic(root)));
   };
+  report.window_before = window_state();
+  report.result =
+      DecideBringToFront(state.enabled.load(), state.cold_start_pending.load(),
+                         root != nullptr);
+  if (report.result != BringToFrontResult::kBrought) {
+    report.window_after = window_state();
+    return report;
+  }
   // Show it first: restore it when minimized, show it when hidden (for
   // example in the tray). ShowWindowAsync: the window belongs to the
   // platform thread, and a synchronous ShowWindow from this thread would
-  // wait for a busy UI thread. Then wait briefly, still inside Activate(),
-  // until the window is shown (or destroyed).
+  // wait for a busy (or hung) UI thread, and with it the shell's call.
+  // Then wait briefly, still inside Activate(), until the window is shown
+  // (or destroyed).
   const int show = WindowShowCommand(::IsIconic(root) != FALSE,
                                      ::IsWindowVisible(root) != FALSE);
   if (show >= 0) {
@@ -320,6 +328,7 @@ BringToFrontReport BringWindowToFront(ToastForeground& state) {
   }
   if (!exists()) {
     report.result = BringToFrontResult::kNoWindow;
+    report.window_after = window_state();
     return report;
   }
   ::SetLastError(ERROR_SUCCESS);
@@ -331,9 +340,31 @@ BringToFrontReport BringWindowToFront(ToastForeground& state) {
     WaitUntil([&]() { return !exists() || is_foreground(); },
               kForegroundWaitMs);
   }
+  if (exists() && !is_foreground()) {
+    // Refused: Windows did not let the app take the foreground. Make sure
+    // the window is at least restored and visible, without activation,
+    // and flash its taskbar button until the user switches to it.
+    const int inactive = WindowShowInactiveCommand(
+        ::IsIconic(root) != FALSE, ::IsWindowVisible(root) != FALSE);
+    if (inactive >= 0) {
+      ::ShowWindowAsync(root, inactive);
+      WaitUntil([&]() { return !exists() || is_shown(); },
+                kWindowShowInactiveWaitMs);
+    }
+    if (exists()) {
+      FLASHWINFO flash{};
+      flash.cbSize = sizeof(flash);
+      flash.hwnd = root;
+      flash.dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG;
+      ::FlashWindowEx(&flash);
+    }
+  }
   // The real outcome: SetForegroundWindow can answer TRUE and still leave
   // another window in front.
-  report.result = outcome();
+  const bool alive = exists();
+  report.result = BringToFrontOutcome(alive, alive && is_shown(),
+                                      alive && is_foreground());
+  report.window_after = window_state();
   return report;
 }
 
@@ -640,6 +671,10 @@ void FlutterWnsPushPlugin::InitializeToasts() {
                                   : std::string())},
               {EncodableValue("foregroundApp"),
                EncodableValue(report.foreground_app)},
+              {EncodableValue("windowBefore"),
+               EncodableValue(report.window_before)},
+              {EncodableValue("windowAfter"),
+               EncodableValue(report.window_after)},
           };
           if (auto dispatcher = weak_dispatcher.lock()) {
             dispatcher->Post([this, report, details = std::move(details),

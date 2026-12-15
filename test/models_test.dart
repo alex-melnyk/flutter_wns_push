@@ -99,7 +99,11 @@ void main() {
         'bringToFront': 'refused',
         'bringToFrontError': '0x80070005',
         'foregroundApp': 'notepad.exe',
+        'windowBefore': 'minimized',
+        'windowAfter': 'shown',
       });
+      expect(a.windowBefore, 'minimized');
+      expect(a.windowAfter, 'shown');
       expect(a.bringToFront, 'refused');
       expect(a.bringToFrontError, '0x80070005');
       expect(a.foregroundApp, 'notepad.exe');
@@ -114,6 +118,8 @@ void main() {
       expect(old.bringToFront, '');
       expect(old.bringToFrontError, '');
       expect(old.foregroundApp, '');
+      expect(old.windowBefore, '');
+      expect(old.windowAfter, '');
     });
   });
 

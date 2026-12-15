@@ -293,9 +293,11 @@ class FlutterWnsPush {
   /// then only flashes the taskbar button.
   ///
   /// Windows can still refuse the foreground, for example under Focus
-  /// Assist, with a full-screen app, after recent input in another app, or for
-  /// a click from the Action Center. It then flashes the taskbar button, and
-  /// [WnsToastActivation.bringToFront] of the click reports `refused`.
+  /// Assist, with a full-screen app or after recent input in another app (on
+  /// Windows Server 2025, banner and Action Center clicks were refused). The
+  /// window is then restored and shown without activation, its taskbar button
+  /// flashes, and [WnsToastActivation.bringToFront] of the click reports
+  /// `refused`.
   ///
   /// Turn it off when the app decides itself what a click shows, for example
   /// for a toast that should only update state in the background. Toasts
