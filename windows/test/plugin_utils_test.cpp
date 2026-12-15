@@ -594,15 +594,15 @@ TEST(IsToastActivationCommandLine, DetectsToastActivatorArgument) {
 
 TEST(IsToastActivationCommandLine, IgnoresOtherCommandLines) {
   EXPECT_FALSE(IsToastActivationCommandLine(L""));
-  EXPECT_FALSE(IsToastActivationCommandLine(LR"("C:\App\app.exe")"));
+  EXPECT_FALSE(IsToastActivationCommandLine(L"\"C:\\App\\app.exe\""));
   EXPECT_FALSE(IsToastActivationCommandLine(
       L"app.exe ----WindowsAppRuntimePushServer:-Payload:\"x\""));
   EXPECT_FALSE(IsToastActivationCommandLine(L"app.exe AppNotificationActivated"));
 }
 
 TEST(CanReadActivatedEventArgs, NormalLaunchIsAlwaysSafe) {
-  EXPECT_TRUE(CanReadActivatedEventArgs(true, LR"("C:\App\app.exe")"));
-  EXPECT_TRUE(CanReadActivatedEventArgs(false, LR"("C:\App\app.exe")"));
+  EXPECT_TRUE(CanReadActivatedEventArgs(true, L"\"C:\\App\\app.exe\""));
+  EXPECT_TRUE(CanReadActivatedEventArgs(false, L"\"C:\\App\\app.exe\""));
 }
 
 TEST(CanReadActivatedEventArgs, ToastClickNeedsRegistration) {
