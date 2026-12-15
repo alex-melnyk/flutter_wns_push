@@ -6,8 +6,8 @@ from any installer). Open source, MIT license.
 
 It uses the Windows App SDK `Microsoft.Windows.PushNotifications.PushNotificationManager` for the
 push channel, and the toast API of Windows itself (`Windows.UI.Notifications`) for local toasts.
-**Toasts work on any Windows 10/11 PC, even without the Windows App Runtime**; only WNS push
-needs the runtime.
+**Toasts work on any Windows 10/11 PC, even without the Windows App Runtime** (tested on
+Windows 11 and Windows Server 2025); only WNS push needs the runtime.
 
 **Why this package:** it is lightweight, has no dependency on other notification packages, and
 works for both MSIX and unpackaged apps with the same Dart API.
@@ -53,15 +53,19 @@ Details: [Packaging and manifests](doc/packaging.md).
 
 ## Status and limitations
 
-- Verified live on Windows 11 (unpackaged app, Windows App SDK 1.8) with a real WNS sender:
-  runtime bootstrap, channel creation, **raw push delivery** to `onRawMessage`, a **toast push**
-  shown as a banner, a toast click while the app runs (`onToastActivated`), a toast click that
-  **starts the closed app** (`getInitialActivation`), and the toast name set by
+- Tested live on Windows 11 (unpackaged app, Windows App SDK 1.8, plugin 0.2.x) with a real WNS
+  sender: runtime bootstrap, channel creation, **raw push delivery** to `onRawMessage`, a
+  **toast push** shown as a banner, a toast click while the app runs (`onToastActivated`), a
+  toast click that **starts the closed app** (`getInitialActivation`), and the toast name set by
   `setToastIdentity`.
+- Tested live on Windows Server 2025 (plugin 0.4.x): local toasts, toast clicks (the app running
+  and closed), push with the runtime, and the state with only the runtime's framework package
+  (no Singleton package).
 - 0.4.0 moved toasts from the Windows App SDK to the classic `Windows.UI.Notifications` API
   with the plugin's own toast activator. See the [changelog](CHANGELOG.md) for what this changes.
-- Not verified live: the packaged (MSIX) mode. It follows Microsoft's documentation and is
-  packed in CI.
+- Not tested: Windows 10, a PC with no Windows App Runtime at all, the packaged (MSIX) and
+  sparse package modes, and elevated processes. The packaged mode follows Microsoft's
+  documentation and is packed in CI.
 - The remote ID for `createChannel` is the Application (client) ID. The Object ID on the app
   registration's Overview page gives 403. See [setup](doc/setup.md).
 - In an unpackaged app a raw push reaches the app **only while it runs**. A toast click starts
@@ -121,7 +125,7 @@ Details: [Packaging and manifests](doc/packaging.md).
 
    ```yaml
    dependencies:
-     flutter_wns_push: ^0.4.0
+     flutter_wns_push: ^0.4.1
    ```
 
 3. Use it:
@@ -129,9 +133,14 @@ Details: [Packaging and manifests](doc/packaging.md).
 ```dart
 import 'package:flutter_wns_push/flutter_wns_push.dart';
 
+// Toasts need no runtime: listen and read the start-up activation always.
+FlutterWnsPush.onToastActivated.listen((args) => print('toast: $args'));
+final start = await FlutterWnsPush.getInitialActivation();
+// If start.kind is WnsActivationKind.toast, a click started the app: use start.toast.
+
+// Only push needs the runtime.
 if (await FlutterWnsPush.isSupported()) {
   FlutterWnsPush.onRawMessage.listen((payload) => print('push: $payload'));
-  FlutterWnsPush.onToastActivated.listen((args) => print('toast: $args'));
 
   final channel = await FlutterWnsPush.createChannel('<Entra app GUID>');
   // Send channel.uri to your server. Request a new channel on every start:
@@ -139,8 +148,10 @@ if (await FlutterWnsPush.isSupported()) {
 }
 ```
 
-Errors come back as `PlatformException`. `createChannel` fails with code `channel_failed` and the
-HRESULT in `details['hresult']`. More in [Client integration](doc/client.md).
+Errors come back as `PlatformException`. `createChannel` fails with code `bad_args` (the remote ID
+is not a GUID), `unsupported` (push is not available; the message says to restart the app when
+the bootstrap failed at start-up) or `channel_failed` (with the HRESULT in `details['hresult']`).
+More in [Client integration](doc/client.md).
 
 ## Build machine
 

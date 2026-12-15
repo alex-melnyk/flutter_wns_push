@@ -39,11 +39,14 @@ class FlutterWnsPush {
   /// Requests a WNS channel.
   ///
   /// [remoteId] is the GUID of the Microsoft Entra app registration that the
-  /// server uses to get its WNS token (see the README for which of the two
-  /// IDs to pass). Throws a `PlatformException` with code `channel_failed`
-  /// and the HRESULT in `details` when WNS refuses, and with code
-  /// `unsupported` when push is not available in this process (see
-  /// [isSupported] and [WnsStatus.pushUnsupportedReason]).
+  /// server uses to get its WNS token (see section 3 of doc/setup.md for
+  /// which of the IDs to pass). Throws a `PlatformException` with code
+  /// `bad_args` when [remoteId] is not a GUID, `channel_failed` and the
+  /// HRESULT in `details` when WNS refuses, and `unsupported` when push is
+  /// not available in this process (see [isSupported] and
+  /// [WnsStatus.pushUnsupportedReason]). When the bootstrapper failed at
+  /// start-up, the `unsupported` message says to restart the app after
+  /// installing the Windows App Runtime.
   static Future<WnsChannel> createChannel(String remoteId) =>
       _platform.createChannel(remoteId);
 

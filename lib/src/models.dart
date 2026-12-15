@@ -65,7 +65,7 @@ class WnsToastActivation {
   /// `disabled`, `coldStart` or `noWindow`. Empty when not reported.
   final String bringToFront;
 
-  /// The error of a refused `SetForegroundWindow` (`0x%08X`), empty otherwise.
+  /// The error of a refused `SetForegroundWindow` (like `0x80070005`), empty otherwise.
   final String bringToFrontError;
 
   /// Exe file name of the app that was in the foreground when the click
@@ -139,6 +139,9 @@ class WnsStatus {
   /// processes do not call it and report `0x00000000`.
   String? get bootstrapResult => values['bootstrapResult'] as String?;
 
+  /// `true` when the Windows App Runtime was bootstrapped for this process:
+  /// [bootstrapResult] is a success (a packaged process counts as bootstrapped).
+  /// When it is `false`, push stays unavailable until the app restarts.
   bool get bootstrapped => values['bootstrapped'] == true;
 
   /// `true` when the process has package identity (MSIX or a sparse package).
@@ -146,14 +149,23 @@ class WnsStatus {
   /// bootstrapper is not used.
   bool get packaged => values['packaged'] == true;
 
-  /// Package Family Name of a packaged process, empty otherwise. WNS maps a
-  /// packaged app by this name.
+  /// Package Family Name of a packaged process, empty otherwise. It depends on
+  /// the package name and the publisher. No mapping request to Microsoft is
+  /// needed when the same Microsoft Entra app creates the channel and sends
+  /// the push.
   String get packageFamilyName => values['packageFamilyName'] as String? ?? '';
 
   /// `packaged` or `bootstrapper`.
   String? get runtimeMode => values['runtimeMode'] as String?;
 
+  /// `true` when the Windows App Runtime reports that push is supported in
+  /// this process. It is `false` when the runtime is missing or its Singleton
+  /// package is missing; see [pushUnsupportedReason].
   bool get pushSupported => values['pushSupported'] == true;
+
+  /// `true` when the plugin registered the process for push. It turns `true`
+  /// when the registration succeeds, also if the runtime was installed while
+  /// the app ran.
   bool get pushRegistered => values['pushRegistered'] == true;
 
   /// Why push is unsupported although the runtime was found, empty otherwise.
@@ -310,6 +322,9 @@ class WnsToastRegistration {
 
   /// The toast activator CLSID (`{...}`).
   final String clsid;
+
+  /// The `DisplayName` of the AppUserModelID key (the app name that toasts
+  /// show), empty when it has none.
   final String displayName;
 
   /// Written by the Windows App SDK for plugin 0.3.x and earlier.

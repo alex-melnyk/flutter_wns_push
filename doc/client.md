@@ -6,19 +6,10 @@
 import 'package:flutter_wns_push/flutter_wns_push.dart';
 
 Future<void> startPush() async {
-  // 1. Is the runtime there and is push supported in this process? (Toasts
-  //    work without it: showToast does not need this check.)
-  if (!await FlutterWnsPush.isSupported()) {
-    final status = await FlutterWnsPush.getStatus();
-    debugPrint('Push not available: ${status.values}');
-    return;
-  }
-
-  // 2. Listen before creating the channel, so nothing is missed.
-  FlutterWnsPush.onRawMessage.listen((payload) => handlePush(payload));
+  // 1. Toast clicks need no runtime, so listen to them always.
   FlutterWnsPush.onToastActivated.listen((args) => openFromToast(args));
 
-  // 3. What started the process?
+  // 2. What started the process? This also works without the runtime.
   final start = await FlutterWnsPush.getInitialActivation();
   switch (start.kind) {
     case WnsActivationKind.push:
@@ -29,7 +20,18 @@ Future<void> startPush() async {
       break;
   }
 
-  // 4. Create the channel and give the URI to your server.
+  // 3. Only push needs the runtime: is it there and is push supported in
+  //    this process? Gate only the channel and the raw stream on it.
+  if (!await FlutterWnsPush.isSupported()) {
+    final status = await FlutterWnsPush.getStatus();
+    debugPrint('Push not available: ${status.values}');
+    return;
+  }
+
+  // 4. Listen before creating the channel, so nothing is missed.
+  FlutterWnsPush.onRawMessage.listen((payload) => handlePush(payload));
+
+  // 5. Create the channel and give the URI to your server.
   final channel = await FlutterWnsPush.createChannel('<remote id GUID>');
   await myServer.saveChannel(channel.uri, channel.expiresAt);
 }
@@ -43,8 +45,8 @@ Object ID on the registration's Overview page gives 403.
 | Member | What it does |
 |---|---|
 | `isSupported()` | `true` when the runtime was found and push works in this process. Returns `false` (no exception) on other platforms. While the runtime's packages are missing it calls `Register()` again, at most once every 5 seconds, so it turns `true` once the runtime is installed. Toasts do not depend on it. |
-| `getStatus()` | Diagnostics: bootstrap HRESULT, push registration, `toastBackend` (`classic` or `none`), `appUserModelId`, `currentAppUserModelId` and `appUserModelIdChanged` (see [below](#when-the-appusermodelid-changes)), `toastActivatorClsid`, `toastActivatorRegistered`, `bringToFrontOnToastClick` and `bringToFrontResult`, last error. Log it when something fails. |
-| `createChannel(remoteId)` | Returns `WnsChannel` with `uri` and `expiresAt`. Fails with `PlatformException` code `channel_failed` (the HRESULT is in `details['hresult']`), or `unsupported` when push is not available in this process. |
+| `getStatus()` | Diagnostics: bootstrap HRESULT, push registration, `toastBackend` (`classic` or `none`), `appUserModelId`, `currentAppUserModelId` and `appUserModelIdChanged` (see [below](#when-the-appusermodelid-changes)), `toastActivatorClsid`, `toastActivatorRegistered`, `bringToFrontOnToastClick` and `bringToFrontResult`, last error. Log it when something fails. The other fields are listed [below](#status-fields). |
+| `createChannel(remoteId)` | Returns `WnsChannel` with `uri` and `expiresAt`. Fails with `PlatformException` code `bad_args` (`remoteId` is not a GUID), `unsupported` (push is not available in this process; when the bootstrap failed at start-up, the message says to restart the app after installing the runtime) or `channel_failed` (WNS refused; the HRESULT is in `details['hresult']`). |
 | `onRawMessage` | Stream of raw payloads (decoded as UTF-8; invalid bytes become U+FFFD) while the app runs. |
 | `onToastActivated` | Stream of toast click `arguments` strings. |
 | `onToastActivatedDetails` | The same with `userInput` (values of input fields). |
@@ -63,10 +65,23 @@ Object ID on the registration's Overview page gives 403.
 | `getToastClickSupport()` | Whether toast clicks reach the running app, and why not. See [below](#checking-that-toast-clicks-work). |
 | `cleanUpToastRegistrations(dryRun:)` | Lists or removes this exe's leftover toast registrations. See [below](#cleaning-up-stale-toast-registrations). |
 | `getInitialActivation()` | What started the process: `launch`, `push` (with `payload`), `toast` (with `toast`), or `unknown`. After a toast click on a closed app it completes when the click arrives (at most about 10 seconds). |
-| `unregister()` | Closes the current channel (WNS stops accepting pushes for its URI). The app stays registered for push, so `createChannel` works again in the same process. |
+| `unregister()` | Closes the current channel (WNS stops accepting pushes for its URI). The app stays registered for push, so `createChannel` works again in the same process. Fails with `unregister_failed` when Windows refuses to close the channel (the message has the HRESULT). |
 
 Errors come back as `PlatformException`. Error events on the streams are delivered as stream
 errors; add `onError` or `handleError` to the listeners so that they do not go uncaught.
+
+## Status fields
+
+`getStatus()` returns a `WnsStatus`. `status.values` has every field as a map. These fields are about push:
+
+| Field | Meaning |
+|---|---|
+| `windowsAppSdk` | The Windows App SDK version the plugin was built with (1.8). It is not the version of the runtime on the PC. |
+| `bootstrapResult`, `bootstrapped` | The HRESULT of the bootstrapper call, and whether it succeeded. A packaged app does not call the bootstrapper and reports `0x00000000` and `true`. When `bootstrapped` is `false`, push stays unavailable until the app restarts. |
+| `runtimeLoaded` | `true` when the plugin loaded `Microsoft.WindowsAppRuntime.dll` from the framework package after a successful bootstrap. Always `false` in a packaged app, which does not load it itself. |
+| `pushSupported` | The runtime reports that push works in this process. |
+| `pushRegistered` | The plugin registered for push (`Register()` succeeded). |
+| `hasChannel` | `true` while a channel from `createChannel` is open. `unregister()` sets it to `false`. |
 
 ## Replacing and removing toasts
 
@@ -169,8 +184,9 @@ next start.
 ### Clicks
 
 At load, the plugin registers its activator (`CoRegisterClassObject`, `CLSCTX_LOCAL_SERVER`,
-`REGCLS_MULTIPLEUSE`) and revokes it when the plugin is destroyed. A click arrives on a COM
-thread and is passed to the Flutter platform thread:
+`REGCLS_MULTIPLEUSE | REGCLS_AGILE`) and revokes it when the plugin is destroyed. `REGCLS_AGILE`
+lets COM call the activator on its own threads, so a click does not wait for the UI thread. A
+click arrives on a COM thread and is passed to the Flutter platform thread:
 
 - **The app is running**: `onToastActivated` / `onToastActivatedDetails` get the toast's
   `launch` arguments (or the button's `arguments`) and any input values.
@@ -203,7 +219,8 @@ thread, inside `Activate()` and before the click is passed to Dart:
 
 These waits run on the COM thread, never on the UI thread.
 
-A click that starts the closed app is not touched: the runner shows the window, as before.
+A click that starts the closed app is not touched: the app starts in front, and the runner
+shows the window, as before.
 
 This is on by default. Turn it off when the app decides itself what a click shows, for example
 when it opens a separate window or only updates state:
@@ -227,8 +244,8 @@ click as `bringToFrontResult`:
 | `noWindow` | No window (headless engine), or it was closed while the click was handled. |
 
 Each click event carries the same value, so a log line per click shows what happened:
-`WnsToastActivation.bringToFront`, `bringToFrontError` (`0x%08X` of a refused
-`SetForegroundWindow`, empty otherwise) and `foregroundApp` (exe name of the app that was in
+`WnsToastActivation.bringToFront`, `bringToFrontError` (the HRESULT of a refused
+`SetForegroundWindow`, like `0x80070005`, empty otherwise) and `foregroundApp` (exe name of the app that was in
 front when the click came).
 
 `windowBefore` and `windowAfter` give the window's state (`shown`, `minimized`, `hidden`,
@@ -325,7 +342,7 @@ FlutterWnsPush.onToastActivatedDetails.listen((click) {
 | `texts` | 1 to 3 lines. |
 | `attribution` | A small line under the texts. |
 | `appLogo`, `heroImage`, `inlineImages` (at most 3) | `WnsToastImage(source, alt:, circle:)`. `source` is an absolute file path or a `file:///`, `ms-appx:///`, `ms-appdata:///`, `http(s)://` URI. Windows shows web images only for packaged apps with the internet capability: an unpackaged app should use local files, which must still exist when the toast is shown. |
-| `inputs` (at most 5) | `WnsToastTextBox(id, placeholder:, title:, defaultValue:)` and `WnsToastSelectionBox(id, items:, defaultId:, title:)`. The values arrive in `userInput`, keyed by `id`. |
+| `inputs` (at most 5) | `WnsToastTextBox(id, placeholder:, title:, defaultValue:)` and `WnsToastSelectionBox(id, items:, defaultId:, title:)`. `items` is a list of `WnsToastSelection(id, content)`: `id` is what arrives in `userInput`, `content` is the text the user sees. The values arrive in `userInput`, keyed by `id`. |
 | `buttons` (at most 5) | `WnsToastButton(content, arguments:, inputId:, image:)` brings the app to the foreground (starting it if needed) and reports its `arguments` and the input values. `inputId` puts the button next to a text box. `WnsToastButton.dismiss()` and `WnsToastButton.snooze(selectionId:)` are handled by Windows and report nothing. |
 | `progress` | `WnsToastProgress(status:, value:, indeterminate:, title:, valueLabel:)`; needs a `tag`. See below. |
 | `scenario` | `reminder`, `alarm` and `incomingCall` stay on screen until the user acts (Windows applies them only when the toast has a button). `urgent` breaks through Do Not Disturb on Windows 11 (the call fails with `unsupported` on older Windows), if the user allows important notifications for the app. |
@@ -398,6 +415,8 @@ await FlutterWnsPush.setBadgeGlyph(WnsBadgeGlyph.newMessage);
 await FlutterWnsPush.clearBadge();
 ```
 
+`WnsBadgeGlyph` has these values: `none` (clears the badge), `activity`, `alarm`, `alert`, `attention`, `available`, `away`, `busy`, `error`, `newMessage`, `paused`, `playing` and `unavailable`.
+
 Badges need **package identity** (MSIX or a sparse package). Microsoft documents taskbar badges
 for packaged apps only, and the Windows App SDK's `BadgeNotificationManager` throws for an
 unpackaged app. The plugin uses `BadgeUpdateManager` for packaged apps. In an unpackaged app
@@ -416,7 +435,7 @@ if (!support.ready) {
 | `code` | Meaning |
 |---|---|
 | `ok` | Clicks reach this process (and start the exe when it is closed). |
-| `elevated` | The app runs as administrator: Windows does not deliver toast clicks to it. |
+| `elevated` | The app runs as administrator: toast clicks are expected not to work for it (not tested). |
 | `notRegistered` | No toast identity (`toastBackend` is `none`); the reason says why. |
 | `activatorMissing` | No toast activator: no `CustomActivator` for the current AppUserModelID, or a packaged app's manifest has no `ToastActivatorCLSID`. |
 | `activatorNotServed` | Registering the activator in this process failed. |
@@ -483,7 +502,9 @@ Risks:
 - The same exe path is compared, so a reinstall to another folder leaves the old folder's
   registrations alone (they start another exe).
 
-Packaged apps do not use these entries: the call fails with `unsupported`. At start-up the
+Each entry is a `WnsToastRegistration`: `appUserModelId` (empty for an orphan activator CLSID), `clsid`, `displayName`, `removed` and `error`, and two flags. `legacy` is `true` for an activator that the Windows App SDK wrote for plugin 0.3.x and earlier (a command with `----AppNotificationActivated:`). `removesClsid` is `true` when the `CLSID\{...}` key goes too, because no kept registration names it. `removed` is always `false` in a dry run.
+
+Packaged apps do not use these entries: the call fails with `unsupported`. If `HKCU\Software\Classes` cannot be opened, it fails with `cleanup_failed`. At start-up the
 plugin removes, in the background, only 0.3.x Windows App SDK activators of this exe that no
 AppUserModelID names any more (0.4.0 replaced them with its own `CustomActivator`).
 
