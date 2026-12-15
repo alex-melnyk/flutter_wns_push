@@ -22,6 +22,13 @@ class FlutterWnsPush {
   /// process. `false` on other platforms, and when the runtime's Singleton
   /// package is missing ([WnsStatus.pushUnsupportedReason]).
   ///
+  /// While push is unsupported because the runtime's packages are missing,
+  /// this call tries `PushNotificationManager.Register()` again, so it turns
+  /// `true` once the runtime is installed while the app runs. The retry runs
+  /// on the platform thread, at most once every 5 seconds; calls in between
+  /// answer from the last result. When the bootstrapper failed at start-up
+  /// (no runtime at all), the app must be restarted after installing it.
+  ///
   /// Toasts do not depend on it: [showToast] and the other toast calls work
   /// without the Windows App Runtime. Check [WnsStatus.toastBackend] for them.
   static Future<bool> isSupported() => _platform.isSupported();
@@ -274,6 +281,26 @@ class FlutterWnsPush {
 
   /// Raw (`wns/raw`) payloads received while the app runs, decoded as UTF-8.
   static Stream<String> get onRawMessage => _platform.onRawMessage;
+
+  /// Whether a toast click brings the app window to the front (on by
+  /// default). Applies to clicks in a running app; a click that starts the
+  /// closed app is left to the runner, as before.
+  ///
+  /// Windows lets the app take the foreground only during the click itself,
+  /// so the plugin restores the window (when minimized or hidden) and calls
+  /// `SetForegroundWindow` before the click reaches [onToastActivated].
+  /// Calling `show()`/`focus()` from Dart after the event is too late: Windows
+  /// then only flashes the taskbar button.
+  ///
+  /// Turn it off when the app decides itself what a click shows, for example
+  /// for a toast that should only update state in the background. Toasts
+  /// with `activationType="background"` in their XML also call the toast
+  /// activator and cannot be told apart from a normal click; the typed
+  /// [WnsToast] has no such buttons. The value is per process and is not
+  /// stored: set it on every start. See [WnsStatus.bringToFrontOnToastClick]
+  /// and [WnsStatus.bringToFrontResult].
+  static Future<void> setBringToFrontOnToastClick(bool enabled) =>
+      _platform.setBringToFrontOnToastClick(enabled);
 
   /// Toast click arguments, while the app runs. The click arrives through the
   /// plugin's COM toast activator, for local toasts and for toasts sent by

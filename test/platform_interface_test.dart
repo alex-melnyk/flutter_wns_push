@@ -124,6 +124,10 @@ void main() {
     );
     expect(base.clearBadge, throwsUnimplementedError);
     expect(base.getToastClickSupport, throwsUnimplementedError);
+    expect(
+      () => base.setBringToFrontOnToastClick(false),
+      throwsUnimplementedError,
+    );
     expect(base.cleanUpToastRegistrations, throwsUnimplementedError);
     expect(() => base.onRawMessage, throwsUnimplementedError);
     expect(() => base.onToastActivatedDetails, throwsUnimplementedError);

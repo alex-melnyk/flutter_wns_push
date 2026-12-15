@@ -30,9 +30,14 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  // Prefill with: flutter run --dart-define=WNS_REMOTE_ID=<guid>
+  // Prefill with: flutter run --dart-define=WNS_REMOTE_ID=<guid>. Without it,
+  // a placeholder GUID: WNS issues a channel for any GUID, but pushes sent to
+  // it need the real Application (client) ID.
   final _remoteId = TextEditingController(
-    text: const String.fromEnvironment('WNS_REMOTE_ID'),
+    text: const String.fromEnvironment(
+      'WNS_REMOTE_ID',
+      defaultValue: '00000000-0000-4000-8000-000000000001',
+    ),
   );
   final _log = <String>[];
   final _subscriptions = <StreamSubscription<Object?>>[];
@@ -41,6 +46,7 @@ class _HomePageState extends State<HomePage> {
   WnsStatus? _status;
   WnsChannel? _channel;
   bool _busy = false;
+  bool _bringToFront = true;
 
   @override
   void initState() {
@@ -48,9 +54,15 @@ class _HomePageState extends State<HomePage> {
     _subscriptions
       ..add(FlutterWnsPush.onRawMessage.listen((m) => _add('raw: $m')))
       ..add(
-        FlutterWnsPush.onToastActivatedDetails.listen(
-          (a) => _add('toast clicked: ${a.arguments} ${a.userInput}'),
-        ),
+        FlutterWnsPush.onToastActivatedDetails.listen((a) {
+          _add(
+            'toast clicked: ${a.arguments} ${a.userInput} '
+            'front=${a.bringToFront}'
+            '${a.bringToFrontError.isEmpty ? '' : ' (${a.bringToFrontError})'}'
+            '${a.foregroundApp.isEmpty ? '' : ' was=${a.foregroundApp}'}',
+          );
+          _refreshStatus();
+        }),
       );
     _init();
   }
@@ -66,6 +78,17 @@ class _HomePageState extends State<HomePage> {
     _add('isSupported: $supported');
     _add('status: ${status.values}');
     _add('initial activation: $activation');
+  }
+
+  // After each toast click: the status line shows its bring-to-front result.
+  Future<void> _refreshStatus() async {
+    final supported = await FlutterWnsPush.isSupported();
+    final status = await FlutterWnsPush.getStatus();
+    if (!mounted) return;
+    setState(() {
+      _supported = supported;
+      _status = status;
+    });
   }
 
   void _add(String line) {
@@ -124,6 +147,14 @@ class _HomePageState extends State<HomePage> {
           : 'toast identity unchanged: packaged app, see the manifest',
     );
   });
+
+  // On by default: a toast click brings this window to the front.
+  Future<void> _setBringToFront(bool enabled) =>
+      _run('setBringToFrontOnToastClick', () async {
+        await FlutterWnsPush.setBringToFrontOnToastClick(enabled);
+        setState(() => _bringToFront = enabled);
+        _add('bring to front on toast click: $enabled');
+      });
 
   Future<void> _showToast() => _run('showToast', () async {
     final stamp = DateTime.now().millisecondsSinceEpoch;
@@ -365,7 +396,8 @@ class _HomePageState extends State<HomePage> {
               'Supported: ${_supported ?? '...'}   '
               'Windows App SDK: ${_status?.windowsAppSdk ?? '...'}   '
               'Bootstrap: ${_status?.bootstrapResult ?? '...'}   '
-              'Toasts: ${_status?.toastBackend ?? '...'}',
+              'Toasts: ${_status?.toastBackend ?? '...'}   '
+              'Last click: ${_status?.bringToFrontResult ?? '...'}',
             ),
             const SizedBox(height: 12),
             TextField(
@@ -373,7 +405,10 @@ class _HomePageState extends State<HomePage> {
               controller: _remoteId,
               decoration: const InputDecoration(
                 labelText: 'Remote ID (Entra app GUID)',
-                helperText: 'Use the Application (client) ID.',
+                helperText:
+                    'A GUID is required (bad_args otherwise). Use the '
+                    'Application (client) ID to receive pushes; the '
+                    'placeholder only tests channel creation.',
                 border: OutlineInputBorder(),
               ),
             ),
@@ -416,6 +451,12 @@ class _HomePageState extends State<HomePage> {
                   key: const ValueKey('setToastIdentity'),
                   onPressed: _busy ? null : _setToastIdentity,
                   child: const Text('Set toast name and icon'),
+                ),
+                FilterChip(
+                  key: const ValueKey('bringToFront'),
+                  label: const Text('Bring to front on toast click'),
+                  selected: _bringToFront,
+                  onSelected: _busy ? null : _setBringToFront,
                 ),
               ],
             ),

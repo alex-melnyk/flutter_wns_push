@@ -46,6 +46,68 @@ PushRegisterFailure ClassifyPushRegisterFailure(HRESULT hr);
 // "Windows App Runtime Singleton package missing (0x80040154)".
 std::string PushRuntimeMissingReason(HRESULT hr);
 
+// PlatformException code for a failed channel request (CreateChannelAsync or
+// its result): "unsupported" for a kRuntimeMissing HRESULT, as for a failed
+// Register(), otherwise "channel_failed".
+const char* ChannelFailureCode(HRESULT hr);
+
+// ---------------------------------------------------------------------------
+// Bringing the app window forward on a toast click.
+
+// What happened to the app window on the latest toast click, reported in
+// getStatus() as "bringToFrontResult".
+// - kNone: no toast click yet in this process.
+// - kBrought: the window is shown and is the foreground window.
+// - kRefused: the window is shown, but Windows did not make it the
+//   foreground window (it only flashed the taskbar button).
+// - kNotShown: the window did not become visible and restored in time.
+// - kDisabled: turned off with setBringToFrontOnToastClick(false).
+// - kColdStart: the click started the process; the runner shows the window.
+// - kNoWindow: no top-level window (headless engine, or it was destroyed).
+enum class BringToFrontResult {
+  kNone,
+  kBrought,
+  kRefused,
+  kDisabled,
+  kColdStart,
+  kNoWindow,
+  kNotShown,
+};
+const char* BringToFrontResultName(BringToFrontResult result);
+
+// The result of an attempt, from the window's state after it: kNotShown
+// when it is not visible or still minimized, kBrought when it is the
+// foreground window, otherwise kRefused.
+BringToFrontResult BringToFrontOutcome(bool shown, bool is_foreground);
+
+// How long a toast click waits, inside Activate(), for the window to become
+// visible and restored after the asynchronous ShowWindow, and how often it
+// checks.
+constexpr unsigned kWindowShowWaitMs = 300;
+constexpr unsigned kWindowShowPollMs = 10;
+
+// Shortest time between two Register() retries made by isSupported() while
+// push is unsupported for missing runtime packages.
+constexpr int64_t kPushRegisterRetryIntervalMs = 5000;
+
+// Whether isSupported() may call Register() again at `now_ms`, after the
+// last attempt at `last_attempt_ms` (negative: none yet). Time in ms from
+// any monotonic clock.
+bool ShouldRetryPushRegister(int64_t now_ms, int64_t last_attempt_ms,
+                             int64_t interval_ms);
+
+// Whether a toast click brings the app window forward: only when the option
+// is on, the click did not start the process (the cold-start click is left
+// to the runner, as before) and there is a window. Returns kBrought for "go
+// ahead", otherwise why not.
+BringToFrontResult DecideBringToFront(bool enabled, bool cold_start_pending,
+                                      bool has_window);
+
+// The ShowWindow command that makes a top-level window visible before it is
+// brought forward: SW_RESTORE when minimized, SW_SHOW when hidden, and -1
+// when it is already shown.
+int WindowShowCommand(bool iconic, bool visible);
+
 // Returns the string stored under `key`, or nullptr when the key is missing or
 // the value is not a string.
 const std::string* GetString(const flutter::EncodableMap& map, const char* key);

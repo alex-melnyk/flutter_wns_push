@@ -33,6 +33,57 @@ std::string PushRuntimeMissingReason(HRESULT hr) {
          HResultToString(hr) + ")";
 }
 
+const char* ChannelFailureCode(HRESULT hr) {
+  return ClassifyPushRegisterFailure(hr) == PushRegisterFailure::kRuntimeMissing
+             ? "unsupported"
+             : "channel_failed";
+}
+
+const char* BringToFrontResultName(BringToFrontResult result) {
+  switch (result) {
+    case BringToFrontResult::kNone:
+      return "none";
+    case BringToFrontResult::kBrought:
+      return "brought";
+    case BringToFrontResult::kRefused:
+      return "refused";
+    case BringToFrontResult::kDisabled:
+      return "disabled";
+    case BringToFrontResult::kColdStart:
+      return "coldStart";
+    case BringToFrontResult::kNoWindow:
+      return "noWindow";
+    case BringToFrontResult::kNotShown:
+      return "notShown";
+  }
+  return "none";
+}
+
+BringToFrontResult DecideBringToFront(bool enabled, bool cold_start_pending,
+                                      bool has_window) {
+  if (!enabled) return BringToFrontResult::kDisabled;
+  if (cold_start_pending) return BringToFrontResult::kColdStart;
+  if (!has_window) return BringToFrontResult::kNoWindow;
+  return BringToFrontResult::kBrought;
+}
+
+BringToFrontResult BringToFrontOutcome(bool shown, bool is_foreground) {
+  if (!shown) return BringToFrontResult::kNotShown;
+  return is_foreground ? BringToFrontResult::kBrought
+                       : BringToFrontResult::kRefused;
+}
+
+bool ShouldRetryPushRegister(int64_t now_ms, int64_t last_attempt_ms,
+                             int64_t interval_ms) {
+  return last_attempt_ms < 0 || now_ms - last_attempt_ms >= interval_ms;
+}
+
+int WindowShowCommand(bool iconic, bool visible) {
+  if (iconic) return SW_RESTORE;
+  if (!visible) return SW_SHOW;
+  return -1;
+}
+
 const std::string* GetString(const flutter::EncodableMap& map,
                              const char* key) {
   auto it = map.find(flutter::EncodableValue(key));

@@ -395,6 +395,29 @@ void main() {
     });
   });
 
+  group('setBringToFrontOnToastClick', () {
+    for (final enabled in [true, false]) {
+      test('sends enabled: $enabled', () async {
+        await platform.setBringToFrontOnToastClick(enabled);
+        expect(calls.single.method, 'setBringToFrontOnToastClick');
+        expect(calls.single.arguments, {'enabled': enabled});
+      });
+    }
+
+    test('FlutterWnsPush forwards through the platform', () async {
+      final defaultPlatform = MethodChannelFlutterWnsPush();
+      messenger.setMockMethodCallHandler(defaultPlatform.methodChannel, (
+        call,
+      ) async {
+        calls.add(call);
+        return null;
+      });
+      await FlutterWnsPush.setBringToFrontOnToastClick(false);
+      expect(calls.single.method, 'setBringToFrontOnToastClick');
+      expect(calls.single.arguments, {'enabled': false});
+    });
+  });
+
   group('setToastIdentity', () {
     test('sends the name and icon path and returns the result', () async {
       handler = (_) async => true;

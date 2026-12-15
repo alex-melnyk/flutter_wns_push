@@ -92,6 +92,29 @@ void main() {
       const a = WnsToastActivation(arguments: 'x', userInput: {'k': 'v'});
       expect(a.toString(), 'WnsToastActivation(x, {k: v})');
     });
+
+    test('bring-to-front diagnostics', () {
+      final a = WnsToastActivation.fromMap({
+        'arguments': 'x',
+        'bringToFront': 'refused',
+        'bringToFrontError': '0x80070005',
+        'foregroundApp': 'notepad.exe',
+      });
+      expect(a.bringToFront, 'refused');
+      expect(a.bringToFrontError, '0x80070005');
+      expect(a.foregroundApp, 'notepad.exe');
+      expect(
+        a.toString(),
+        'WnsToastActivation(x, {}, front=refused 0x80070005)',
+      );
+      final old = WnsToastActivation.fromMap({
+        'arguments': 'x',
+        'bringToFront': 3,
+      });
+      expect(old.bringToFront, '');
+      expect(old.bringToFrontError, '');
+      expect(old.foregroundApp, '');
+    });
   });
 
   group('WnsActivation', () {
@@ -262,6 +285,24 @@ void main() {
       expect(s.toastRegistered, isFalse);
       expect(s.appUserModelId, '');
       expect(s.toastActivatorRegistered, isFalse);
+    });
+
+    test('bring-to-front fields', () {
+      final empty = WnsStatus.fromMap(const {});
+      expect(empty.bringToFrontOnToastClick, isTrue);
+      expect(empty.bringToFrontResult, 'none');
+      final off = WnsStatus.fromMap({
+        'bringToFrontOnToastClick': false,
+        'bringToFrontResult': 'refused',
+      });
+      expect(off.bringToFrontOnToastClick, isFalse);
+      expect(off.bringToFrontResult, 'refused');
+      final wrong = WnsStatus.fromMap({
+        'bringToFrontOnToastClick': 'no',
+        'bringToFrontResult': 1,
+      });
+      expect(wrong.bringToFrontOnToastClick, isTrue);
+      expect(wrong.bringToFrontResult, 'none');
     });
 
     test('null lastError becomes an empty string', () {

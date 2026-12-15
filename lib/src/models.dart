@@ -30,14 +30,25 @@ class WnsToastActivation {
   const WnsToastActivation({
     required this.arguments,
     this.userInput = const {},
+    this.bringToFront = '',
+    this.bringToFrontError = '',
+    this.foregroundApp = '',
   });
 
-  factory WnsToastActivation.fromMap(Map<String, Object?> map) =>
-      WnsToastActivation(
-        arguments: map['arguments'] as String? ?? '',
-        userInput:
-            (map['userInput'] as Map?)?.cast<String, String>() ?? const {},
-      );
+  factory WnsToastActivation.fromMap(Map<String, Object?> map) {
+    String text(String key) {
+      final value = map[key];
+      return value is String ? value : '';
+    }
+
+    return WnsToastActivation(
+      arguments: map['arguments'] as String? ?? '',
+      userInput: (map['userInput'] as Map?)?.cast<String, String>() ?? const {},
+      bringToFront: text('bringToFront'),
+      bringToFrontError: text('bringToFrontError'),
+      foregroundApp: text('foregroundApp'),
+    );
+  }
 
   /// The toast's `launch` attribute, or the clicked button's `arguments`.
   final String arguments;
@@ -45,8 +56,23 @@ class WnsToastActivation {
   /// Values of input fields in the toast, keyed by input id.
   final Map<String, String> userInput;
 
+  /// What this click did to the app window, as in
+  /// [WnsStatus.bringToFrontResult]: `brought`, `refused`, `notShown`,
+  /// `disabled`, `coldStart` or `noWindow`. Empty when not reported.
+  final String bringToFront;
+
+  /// The error of a refused `SetForegroundWindow` (`0x%08X`), empty otherwise.
+  final String bringToFrontError;
+
+  /// Exe file name of the app that was in the foreground when the click
+  /// arrived, for diagnostics. Empty when unknown.
+  final String foregroundApp;
+
   @override
-  String toString() => 'WnsToastActivation($arguments, $userInput)';
+  String toString() => bringToFront.isEmpty
+      ? 'WnsToastActivation($arguments, $userInput)'
+      : 'WnsToastActivation($arguments, $userInput, front=$bringToFront'
+            '${bringToFrontError.isEmpty ? '' : ' $bringToFrontError'})';
 }
 
 /// How the process was started.
@@ -171,6 +197,24 @@ class WnsStatus {
   /// The toast icon file registered for [appUserModelId] (`IconUri`), empty
   /// for a packaged app or when none is registered.
   String get toastIconUri => values['toastIconUri'] as String? ?? '';
+
+  /// Whether a toast click brings the app window to the front; see
+  /// `FlutterWnsPush.setBringToFrontOnToastClick`. `true` by default.
+  bool get bringToFrontOnToastClick {
+    final value = values['bringToFrontOnToastClick'];
+    return value is bool ? value : true;
+  }
+
+  /// What happened to the app window on the latest toast click: `none` (no
+  /// click yet), `brought` (it is the foreground window), `refused` (shown, but
+  /// Windows did not let it take the foreground and only flashed the taskbar
+  /// button), `notShown` (it did not become visible and restored in time),
+  /// `disabled`, `coldStart` (the click started the app) or `noWindow`. Each
+  /// click also reports it in [WnsToastActivation.bringToFront].
+  String get bringToFrontResult {
+    final value = values['bringToFrontResult'];
+    return value is String ? value : 'none';
+  }
 
   /// Last native error, empty when none.
   String get lastError => values['lastError'] as String? ?? '';
