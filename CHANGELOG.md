@@ -41,6 +41,40 @@ WNS push still needs the runtime.
   `unsupported`, and the reason is in `getStatus().lastError`; toasts keep working.
   `AppNotificationManager.Register()` is no longer called anywhere, so setting up push cannot
   replace the toast activator.
+* **New: rich toasts from Dart, no hand-written XML.** `showRichToast(WnsToast, tag:, group:)`
+  takes text lines, an attribution line, an app logo (optionally round), a hero image, inline
+  images, text boxes (inline reply), selection boxes, buttons (foreground with arguments, and
+  system dismiss and snooze), a progress bar, a scenario (`reminder`, `alarm`, `incomingCall`,
+  `urgent` on Windows 11) and audio (silent, a system sound, looping). The plugin builds the
+  toast XML and XML-escapes every value; invalid content fails with `bad_args`. Clicks, button
+  arguments and input values arrive as before on `onToastActivatedDetails` and in
+  `getInitialActivation()`. `showToast(xml:)` and `showToast(title:, body:)` work as before.
+* **New: `updateToastProgress(tag:, group:, progress:)`** updates the progress bar of a shown
+  toast (`NotificationData`, `ToastNotifier.Update`); it returns `false` when the toast is gone.
+* **New: scheduled toasts.** `scheduleToast(id:, deliveryTime:, toast: / xml: / title:, ...)`,
+  `cancelScheduledToasts(id:, tag:, group:)`, `cancelAllScheduledToasts()` and
+  `getScheduledToasts()` (`ScheduledToastNotification`). They use the same AUMID as other
+  toasts, so a click reaches the toast activator and starts the app if it is closed.
+* **New: taskbar badges** for packaged apps: `setBadgeCount`, `setBadgeGlyph` (`WnsBadgeGlyph`)
+  and `clearBadge` (`BadgeUpdateManager`). In an unpackaged app they fail with `unsupported`:
+  Windows shows badges only for apps with package identity.
+* **New: `getToastClickSupport()`** says whether toast clicks reach the running app
+  (`ready`), and if not why, as a `code` (`elevated`, `notRegistered`, `activatorNotServed`,
+  `appUserModelIdChanged`, `activatorMissing`, `activatorMismatch`, `activatorPathMismatch`)
+  and a `reason` to log.
+* **New: `cleanUpToastRegistrations(dryRun:)`** lists, and with `dryRun: false` removes, this
+  exe's leftover per-user toast registrations: `AppUserModelId` keys whose activator starts this
+  exe but that the app no longer uses (for example an older AUMID), and activator CLSIDs of this
+  exe that no AUMID names. It never touches other programs' keys or the AUMID in use. At start-up
+  the plugin also removes, in the background, the 0.3.x Windows App SDK activators of this exe
+  (`----AppNotificationActivated:`) that no AUMID names any more.
+* **New: a warning when the process AUMID changes after start-up.** `createChannel` still
+  creates the channel but puts a warning in `getStatus().lastError`, and `getStatus()` reports
+  `currentAppUserModelId` and `appUserModelIdChanged`. Toasts that Windows shows under the new
+  AUMID (for example pushed toasts) have another name, and their clicks do not reach the app.
+* Toast text: control characters that XML does not allow are dropped instead of making the
+  toast fail.
+* Example app: buttons for all of the above.
 * Docs: toast identity, registry and clicks ([client](doc/client.md)), what needs the runtime
   and why a self-contained Windows App SDK cannot do push in an unpackaged app
   ([setup](doc/setup.md)), new troubleshooting entries.

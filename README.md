@@ -92,9 +92,20 @@ Details: [Packaging and manifests](doc/packaging.md).
 - `setToastIdentity(displayName:, iconPath:)`: optional, unpackaged apps only: the app name and
   icon shown on toasts, instead of the ones Windows takes from the exe. See
   [Client integration](doc/client.md#toast-name-and-icon-unpackaged-apps).
+- `showRichToast(WnsToast, tag:, group:)`: a rich toast from typed parts (images, reply box,
+  selection box, buttons, progress bar, scenario, audio), no hand-written XML;
+  `updateToastProgress(...)` updates its progress bar.
+- `scheduleToast(...)`, `cancelScheduledToasts(...)`, `cancelAllScheduledToasts()`,
+  `getScheduledToasts()`: toasts shown at a given time, also while the app is closed.
+- `setBadgeCount(n)`, `setBadgeGlyph(glyph)`, `clearBadge()`: taskbar badge, packaged apps only
+  (Windows shows no badges for unpackaged apps).
+- `getToastClickSupport()`: whether toast clicks reach the app, and why not.
+- `cleanUpToastRegistrations(dryRun:)`: lists or removes this exe's leftover toast
+  registrations (for example an AppUserModelID the app used before).
 - `unregister()`: closes the current channel; `createChannel` works again afterwards.
 - `getInitialActivation()`: what started the process (launch, toast click, push).
-- `getStatus()`: diagnostics (bootstrap HRESULT, registration state, last error).
+- `getStatus()`: diagnostics (bootstrap HRESULT, registration state, AppUserModelID and whether
+  it changed after start-up, last error).
 
 ## Quick start
 
@@ -146,8 +157,10 @@ flutter run -d windows --dart-define=WNS_REMOTE_ID=<guid>
 
 The example shows `isSupported` and the bootstrap result, has a field for the remote ID, a
 "Create channel" button (the URI can be copied), a "Show local test toast" button, buttons that
-show a tagged toast, remove it and remove all toasts, and a log of
-raw messages and toast clicks. It also builds as MSIX (packaged mode): see [packaging](doc/packaging.md).
+show a tagged toast, remove it and remove all toasts, buttons for a rich toast with a reply box,
+a progress toast and its updates, a reminder, a toast scheduled in 10 seconds, the badge, the
+toast click check and the stale registration clean-up, and a log of raw messages and toast
+clicks. It also builds as MSIX (packaged mode): see [packaging](doc/packaging.md).
 
 ## Testing
 
