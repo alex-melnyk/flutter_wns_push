@@ -238,4 +238,28 @@ const char* RuntimeModeName(bool packaged) {
   return packaged ? "packaged" : "bootstrapper";
 }
 
+bool IsToastActivationCommandLine(std::wstring_view command_line) {
+  return command_line.find(L"----AppNotificationActivated:") !=
+         std::wstring_view::npos;
+}
+
+bool CanReadActivatedEventArgs(bool toast_registered,
+                               std::wstring_view command_line) {
+  return toast_registered || !IsToastActivationCommandLine(command_line);
+}
+
+bool IsSameAppUserModelId(std::wstring_view at_registration,
+                          std::wstring_view now) {
+  if (at_registration.size() != now.size()) {
+    return false;
+  }
+  if (at_registration.empty()) {
+    return true;
+  }
+  return ::CompareStringOrdinal(at_registration.data(),
+                                static_cast<int>(at_registration.size()),
+                                now.data(), static_cast<int>(now.size()),
+                                TRUE) == CSTR_EQUAL;
+}
+
 }  // namespace flutter_wns_push

@@ -97,7 +97,7 @@ Details: [Packaging and manifests](doc/packaging.md).
 
    ```yaml
    dependencies:
-     flutter_wns_push: ^0.3.0
+     flutter_wns_push: ^0.3.1
    ```
 
 3. Use it:
