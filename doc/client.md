@@ -195,7 +195,13 @@ thread, inside `Activate()` and before the click is passed to Dart:
 2. restores it when minimized, or shows it when hidden (for example in the tray), with
    `ShowWindowAsync`, so that the COM thread never waits for a busy UI thread;
 3. waits up to 300 ms until the window is visible and not minimized;
-4. calls `SetForegroundWindow` and checks that the window really is in front.
+4. calls `SetForegroundWindow` and waits up to 100 ms until the window really is in front (the
+   switch is applied on the window's own thread, so it can take a moment);
+5. when Windows refused the foreground, still restores and shows the window without activating
+   it (`SW_SHOWNOACTIVATE`) and flashes its taskbar button (`FlashWindowEx`) until the user
+   switches to it.
+
+These waits run on the COM thread, never on the UI thread.
 
 A click that starts the closed app is not touched: the runner shows the window, as before.
 
@@ -218,12 +224,22 @@ click as `bringToFrontResult`:
 | `notShown` | The window did not become visible and restored within 300 ms. |
 | `disabled` | Turned off with `setBringToFrontOnToastClick(false)`. |
 | `coldStart` | The click started the app. |
-| `noWindow` | No window (headless engine). |
+| `noWindow` | No window (headless engine), or it was closed while the click was handled. |
 
 Each click event carries the same value, so a log line per click shows what happened:
 `WnsToastActivation.bringToFront`, `bringToFrontError` (`0x%08X` of a refused
 `SetForegroundWindow`, empty otherwise) and `foregroundApp` (exe name of the app that was in
 front when the click came).
+
+`windowBefore` and `windowAfter` give the window's state (`shown`, `minimized`, `hidden`,
+`none`) when the click came and after it was handled.
+
+Windows can refuse the foreground, for example under Focus Assist, with a full-screen app or
+after recent input in another app. On a Windows Server 2025 VM, every click on a toast in the
+running app, from the banner and from the Action Center, was refused (`foregroundApp` was
+`ShellExperienceHost.exe`); a desktop Windows 10/11 shell may behave differently. The window is
+then restored and shown behind the active app, its taskbar button flashes, and the click event
+reports `refused`. The plugin does not work around this with input or topmost tricks.
 
 Toasts written as XML can have buttons with `activationType="background"`. On a desktop app
 they also call the activator, and the plugin cannot tell them apart from a normal click, so

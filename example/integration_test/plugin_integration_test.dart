@@ -173,6 +173,11 @@ Future<void> _expectClickShowsWindow(String prepare) async {
     expect(after.iconic, isFalse, reason: '$after');
     final result = (await FlutterWnsPush.getStatus()).bringToFrontResult;
     expect(activation.bringToFront, result);
+    expect(
+      activation.windowBefore,
+      prepare == 'minimize' ? 'minimized' : 'hidden',
+    );
+    expect(activation.windowAfter, 'shown');
     if (result == 'refused') {
       // The click comes from a PowerShell process, not the shell, so Windows
       // does not always pass the foreground right on: then only the window

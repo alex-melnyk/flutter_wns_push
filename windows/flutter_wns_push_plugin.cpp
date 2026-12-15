@@ -232,6 +232,10 @@ struct BringToFrontReport {
   // Exe file name of the process that owned the foreground window when the
   // click arrived (who Windows would have to take the foreground from).
   std::string foreground_app;
+  // WindowStateName of the app window when the click arrived and after it
+  // was handled, for diagnostics.
+  std::string window_before;
+  std::string window_after;
 };
 
 // Exe file name of the process that owns `window`, empty when unknown.
@@ -258,13 +262,31 @@ std::string WindowProcessName(HWND window) {
                                                      : full.substr(slash + 1));
 }
 
+// Calls `done` until it returns true or `wait_ms` has passed, measured with
+// GetTickCount64 (Sleep() rounds up to the timer tick, about 15.6 ms, so
+// counting sleeps would overshoot). Returns the last answer of `done`.
+template <typename Done>
+bool WaitUntil(Done done, unsigned wait_ms) {
+  const uint64_t deadline = ::GetTickCount64() + wait_ms;
+  while (!done()) {
+    const unsigned sleep_ms =
+        WaitSleepMs(::GetTickCount64(), deadline, kWindowShowPollMs);
+    if (sleep_ms == 0) {
+      return done();
+    }
+    ::Sleep(sleep_ms);
+  }
+  return true;
+}
+
 // Brings the app's top-level window forward for a toast click, on the COM
 // thread that runs INotificationActivationCallback::Activate, before the
 // click is posted to the platform thread. The notification platform lets
 // the activated COM server set the foreground window
 // (CoAllowSetForegroundWindow) for this click; the right is the process's,
 // so it is used here, synchronously, while the shell's click is still the
-// latest input.
+// latest input. The waits below block this COM thread only, never the
+// platform (UI) thread.
 BringToFrontReport BringWindowToFront(ToastForeground& state) {
   BringToFrontReport report;
   report.foreground_app = WindowProcessName(::GetForegroundWindow());
@@ -273,36 +295,76 @@ BringToFrontReport BringWindowToFront(ToastForeground& state) {
   if (root && !::IsWindow(root)) {
     root = nullptr;
   }
+  auto exists = [root]() { return root && ::IsWindow(root) != FALSE; };
+  auto is_shown = [root]() {
+    return ::IsWindowVisible(root) != FALSE && ::IsIconic(root) == FALSE;
+  };
+  auto is_foreground = [root]() { return ::GetForegroundWindow() == root; };
+  auto window_state = [&]() {
+    const bool alive = exists();
+    return std::string(WindowStateName(alive,
+                                       alive && ::IsWindowVisible(root),
+                                       alive && ::IsIconic(root)));
+  };
+  report.window_before = window_state();
   report.result =
       DecideBringToFront(state.enabled.load(), state.cold_start_pending.load(),
                          root != nullptr);
   if (report.result != BringToFrontResult::kBrought) {
+    report.window_after = window_state();
     return report;
   }
   // Show it first: restore it when minimized, show it when hidden (for
   // example in the tray). ShowWindowAsync: the window belongs to the
   // platform thread, and a synchronous ShowWindow from this thread would
-  // wait for a busy UI thread. Then wait briefly, still inside Activate(),
-  // until the window is shown.
-  auto is_shown = [root]() {
-    return ::IsWindowVisible(root) != FALSE && ::IsIconic(root) == FALSE;
-  };
+  // wait for a busy (or hung) UI thread, and with it the shell's call.
+  // Then wait briefly, still inside Activate(), until the window is shown
+  // (or destroyed).
   const int show = WindowShowCommand(::IsIconic(root) != FALSE,
                                      ::IsWindowVisible(root) != FALSE);
   if (show >= 0) {
     ::ShowWindowAsync(root, show);
-    for (unsigned waited = 0; !is_shown() && waited < kWindowShowWaitMs;
-         waited += kWindowShowPollMs) {
-      ::Sleep(kWindowShowPollMs);
-    }
+    WaitUntil([&]() { return !exists() || is_shown(); }, kWindowShowWaitMs);
+  }
+  if (!exists()) {
+    report.result = BringToFrontResult::kNoWindow;
+    report.window_after = window_state();
+    return report;
   }
   ::SetLastError(ERROR_SUCCESS);
   if (!::SetForegroundWindow(root)) {
     report.error = ::GetLastError();
+  } else {
+    // The switch is applied on the window's own thread, so the foreground
+    // window read at once can still be the old one: wait briefly for it.
+    WaitUntil([&]() { return !exists() || is_foreground(); },
+              kForegroundWaitMs);
+  }
+  if (exists() && !is_foreground()) {
+    // Refused: Windows did not let the app take the foreground. Make sure
+    // the window is at least restored and visible, without activation,
+    // and flash its taskbar button until the user switches to it.
+    const int inactive = WindowShowInactiveCommand(
+        ::IsIconic(root) != FALSE, ::IsWindowVisible(root) != FALSE);
+    if (inactive >= 0) {
+      ::ShowWindowAsync(root, inactive);
+      WaitUntil([&]() { return !exists() || is_shown(); },
+                kWindowShowInactiveWaitMs);
+    }
+    if (exists()) {
+      FLASHWINFO flash{};
+      flash.cbSize = sizeof(flash);
+      flash.hwnd = root;
+      flash.dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG;
+      ::FlashWindowEx(&flash);
+    }
   }
   // The real outcome: SetForegroundWindow can answer TRUE and still leave
   // another window in front.
-  report.result = BringToFrontOutcome(is_shown(), ::GetForegroundWindow() == root);
+  const bool alive = exists();
+  report.result = BringToFrontOutcome(alive, alive && is_shown(),
+                                      alive && is_foreground());
+  report.window_after = window_state();
   return report;
 }
 
@@ -609,6 +671,10 @@ void FlutterWnsPushPlugin::InitializeToasts() {
                                   : std::string())},
               {EncodableValue("foregroundApp"),
                EncodableValue(report.foreground_app)},
+              {EncodableValue("windowBefore"),
+               EncodableValue(report.window_before)},
+              {EncodableValue("windowAfter"),
+               EncodableValue(report.window_after)},
           };
           if (auto dispatcher = weak_dispatcher.lock()) {
             dispatcher->Post([this, report, details = std::move(details),

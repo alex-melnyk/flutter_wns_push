@@ -67,10 +67,18 @@ BringToFrontResult DecideBringToFront(bool enabled, bool cold_start_pending,
   return BringToFrontResult::kBrought;
 }
 
-BringToFrontResult BringToFrontOutcome(bool shown, bool is_foreground) {
+BringToFrontResult BringToFrontOutcome(bool exists, bool shown,
+                                       bool is_foreground) {
+  if (!exists) return BringToFrontResult::kNoWindow;
   if (!shown) return BringToFrontResult::kNotShown;
   return is_foreground ? BringToFrontResult::kBrought
                        : BringToFrontResult::kRefused;
+}
+
+unsigned WaitSleepMs(uint64_t now_ms, uint64_t deadline_ms, unsigned poll_ms) {
+  if (now_ms >= deadline_ms) return 0;
+  const uint64_t left = deadline_ms - now_ms;
+  return left < poll_ms ? static_cast<unsigned>(left) : poll_ms;
 }
 
 bool ShouldRetryPushRegister(int64_t now_ms, int64_t last_attempt_ms,
@@ -82,6 +90,16 @@ int WindowShowCommand(bool iconic, bool visible) {
   if (iconic) return SW_RESTORE;
   if (!visible) return SW_SHOW;
   return -1;
+}
+
+int WindowShowInactiveCommand(bool iconic, bool visible) {
+  return iconic || !visible ? SW_SHOWNOACTIVATE : -1;
+}
+
+const char* WindowStateName(bool exists, bool visible, bool iconic) {
+  if (!exists) return "none";
+  if (iconic) return "minimized";
+  return visible ? "shown" : "hidden";
 }
 
 const std::string* GetString(const flutter::EncodableMap& map,

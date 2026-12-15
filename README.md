@@ -86,6 +86,10 @@ Details: [Packaging and manifests](doc/packaging.md).
 - `onToastActivated` / `onToastActivatedDetails`: toast clicks (arguments, input fields).
 - `setBringToFrontOnToastClick(enabled)`: a toast click brings the running app's window to
   the front (on by default); turn it off when the app decides itself what a click shows.
+  Windows can refuse the foreground (Focus Assist, a full-screen app, recent input in another
+  app; on Windows Server 2025 banner and Action Center clicks were refused); the window is then
+  shown behind the active app, its taskbar button flashes and the click event's `bringToFront`
+  is `refused`.
 - `showToast(...)`: local toast (title/body or full toast XML), with an optional `tag` and
   `group` to replace or remove it later.
 - `removeToast(tag:, group:)`, `removeToastGroup(group)`, `removeAllToasts()`: remove this

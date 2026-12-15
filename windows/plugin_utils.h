@@ -63,7 +63,8 @@ const char* ChannelFailureCode(HRESULT hr);
 // - kNotShown: the window did not become visible and restored in time.
 // - kDisabled: turned off with setBringToFrontOnToastClick(false).
 // - kColdStart: the click started the process; the runner shows the window.
-// - kNoWindow: no top-level window (headless engine, or it was destroyed).
+// - kNoWindow: no top-level window (headless engine), or it was destroyed
+//   while the click was handled.
 enum class BringToFrontResult {
   kNone,
   kBrought,
@@ -75,16 +76,28 @@ enum class BringToFrontResult {
 };
 const char* BringToFrontResultName(BringToFrontResult result);
 
-// The result of an attempt, from the window's state after it: kNotShown
-// when it is not visible or still minimized, kBrought when it is the
-// foreground window, otherwise kRefused.
-BringToFrontResult BringToFrontOutcome(bool shown, bool is_foreground);
+// The result of an attempt, from the window's state after it: kNoWindow
+// when the window no longer exists, kNotShown when it is not visible or
+// still minimized, kBrought when it is the foreground window, otherwise
+// kRefused.
+BringToFrontResult BringToFrontOutcome(bool exists, bool shown,
+                                       bool is_foreground);
 
 // How long a toast click waits, inside Activate(), for the window to become
 // visible and restored after the asynchronous ShowWindow, and how often it
 // checks.
 constexpr unsigned kWindowShowWaitMs = 300;
 constexpr unsigned kWindowShowPollMs = 10;
+
+// How long a toast click waits, after SetForegroundWindow, for the window to
+// become the foreground window. The switch is applied on the window's own
+// thread, so GetForegroundWindow() read at once can still be the old window.
+constexpr unsigned kForegroundWaitMs = 100;
+
+// How long to sleep before the next check of a wait that ends at
+// `deadline_ms`, at `now_ms` (GetTickCount64 values): `poll_ms`, or less so
+// that the wait does not pass the deadline; 0 when the deadline has passed.
+unsigned WaitSleepMs(uint64_t now_ms, uint64_t deadline_ms, unsigned poll_ms);
 
 // Shortest time between two Register() retries made by isSupported() while
 // push is unsupported for missing runtime packages.
@@ -107,6 +120,20 @@ BringToFrontResult DecideBringToFront(bool enabled, bool cold_start_pending,
 // brought forward: SW_RESTORE when minimized, SW_SHOW when hidden, and -1
 // when it is already shown.
 int WindowShowCommand(bool iconic, bool visible);
+
+// When a toast click did not bring the window forward, the ShowWindow
+// command that at least shows it without activation: SW_SHOWNOACTIVATE
+// (restores a minimized window, shows a hidden one), or -1 when it is
+// already shown.
+int WindowShowInactiveCommand(bool iconic, bool visible);
+
+// The state of the app window for the click event's windowBefore and
+// windowAfter: "none" (no window), "hidden", "minimized" or "shown".
+const char* WindowStateName(bool exists, bool visible, bool iconic);
+
+// How long a toast click waits for the window to be shown after the
+// fallback SW_SHOWNOACTIVATE (when the foreground was refused).
+constexpr unsigned kWindowShowInactiveWaitMs = 200;
 
 // Returns the string stored under `key`, or nullptr when the key is missing or
 // the value is not a string.
