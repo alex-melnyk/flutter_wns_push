@@ -246,6 +246,9 @@ struct FlutterWnsPushPlugin::Impl {
   std::string package_family_name;
   bool push_supported = false;
   bool push_registered = false;
+  // Set when Register() failed because the runtime's Main and Singleton
+  // packages are missing (0x80040154): push stays unsupported in this process.
+  std::string push_unsupported_reason;
   winrt::event_token push_token{};
   push::PushNotificationChannel channel{nullptr};
 
@@ -258,6 +261,8 @@ struct FlutterWnsPushPlugin::Impl {
   ToastActivator toast_activator;
   // Display name set by setToastIdentity in this run, empty otherwise.
   std::string toast_display_name;
+  // IconUri registered for the AppUserModelID (unpackaged), empty otherwise.
+  std::string toast_icon_uri;
   // This process's exe path.
   std::wstring exe_path;
   // Why the toast identity or activator could not be registered, if so.
@@ -446,6 +451,12 @@ void FlutterWnsPushPlugin::InitializeToasts() {
       error = WriteToastRegistry(s.app_user_model_id, s.toast_activator_clsid,
                                  PlanToastRegistryWrites(current, target));
       identity_registered = error.empty();
+      // The name and icon in effect, for example from setToastIdentity in an
+      // earlier run.
+      const ToastRegistryState now =
+          ReadToastRegistry(s.app_user_model_id, s.toast_activator_clsid);
+      s.toast_display_name = WideToUtf8(now.display_name.value_or(L""));
+      s.toast_icon_uri = WideToUtf8(now.icon_uri.value_or(L""));
     }
   }
   if (!error.empty()) {
@@ -570,8 +581,23 @@ void FlutterWnsPushPlugin::InitializePush() {
                     "push notifications are not supported in this process");
     }
   } catch (const winrt::hresult_error& e) {
-    s.RecordError("PushNotificationManager.Register", ErrorText(e));
+    NotePushRegisterFailure("PushNotificationManager.Register", e);
   }
+}
+
+bool FlutterWnsPushPlugin::NotePushRegisterFailure(
+    const std::string& where, const winrt::hresult_error& error) {
+  Impl& s = *impl_;
+  if (ClassifyPushRegisterFailure(error.code()) ==
+      PushRegisterFailure::kRuntimeMissing) {
+    s.push_unsupported_reason = PushRuntimeMissingReason(error.code());
+    s.RecordError(where, s.push_unsupported_reason +
+                             ": install the Windows App Runtime with its "
+                             "installer (" + ErrorText(error) + ")");
+    return true;
+  }
+  s.RecordError(where, ErrorText(error));
+  return false;
 }
 
 EncodableMap FlutterWnsPushPlugin::ReadPushActivation() {
@@ -614,6 +640,9 @@ EncodableMap FlutterWnsPushPlugin::Status() const {
       {EncodableValue("runtimeLoaded"), EncodableValue(s.runtime_dll_loaded)},
       {EncodableValue("pushSupported"), EncodableValue(s.push_supported)},
       {EncodableValue("pushRegistered"), EncodableValue(s.push_registered)},
+      {EncodableValue("pushUnsupportedReason"),
+       EncodableValue(s.push_unsupported_reason)},
+      {EncodableValue("toastIconUri"), EncodableValue(s.toast_icon_uri)},
       {EncodableValue("toastBackend"),
        EncodableValue(ToastBackendName(s.toast_backend))},
       {EncodableValue("toastRegistered"),
@@ -643,7 +672,8 @@ void FlutterWnsPushPlugin::HandleMethodCall(
   Impl& s = *impl_;
 
   if (method == "isSupported") {
-    result->Success(EncodableValue(s.bootstrapped && s.push_supported));
+    result->Success(EncodableValue(s.bootstrapped && s.push_supported &&
+                                    s.push_unsupported_reason.empty()));
   } else if (method == "getStatus") {
     result->Success(EncodableValue(Status()));
   } else if (method == "createChannel") {
@@ -714,6 +744,11 @@ void FlutterWnsPushPlugin::CreateChannel(
   if (!s.bootstrapped || !s.push_supported) {
     result->Error("unsupported",
                   "Push notifications are not available: " + s.last_error);
+    return;
+  }
+  if (!s.push_unsupported_reason.empty()) {
+    result->Error("unsupported", "Push notifications are not available: " +
+                                     s.push_unsupported_reason);
     return;
   }
   GUID guid{};
@@ -816,8 +851,15 @@ void FlutterWnsPushPlugin::CreateChannel(
       }
     });
   } catch (const winrt::hresult_error& e) {
+    // Register() retried above, or CreateChannelAsync() itself.
+    const bool runtime_missing = NotePushRegisterFailure("createChannel", e);
     if (result) {
-      result->Error("channel_failed", ErrorText(e));
+      if (runtime_missing) {
+        result->Error("unsupported", "Push notifications are not available: " +
+                                         s.push_unsupported_reason);
+      } else {
+        result->Error("channel_failed", ErrorText(e));
+      }
     }
   }
 }
@@ -944,6 +986,7 @@ void FlutterWnsPushPlugin::SetToastIdentity(
     return;
   }
   s.toast_display_name = *display_name;
+  s.toast_icon_uri = WideToUtf8(icon_path);
   if (s.toast_backend == ToastBackend::kNone) {
     s.toast_backend = SelectToastBackend(true, true);
   }

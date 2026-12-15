@@ -116,6 +116,13 @@ class WnsStatus {
   bool get pushSupported => values['pushSupported'] == true;
   bool get pushRegistered => values['pushRegistered'] == true;
 
+  /// Why push is unsupported although the runtime was found, empty otherwise.
+  /// For example "Windows App Runtime Singleton package missing (0x80040154)"
+  /// when only the runtime's framework package is installed. Then
+  /// `isSupported()` is `false` and `createChannel` fails with `unsupported`.
+  String get pushUnsupportedReason =>
+      values['pushUnsupportedReason'] as String? ?? '';
+
   /// `true` when toasts can be shown: [toastBackend] is not `none`.
   bool get toastRegistered => values['toastRegistered'] == true;
 
@@ -156,9 +163,14 @@ class WnsStatus {
   bool get toastActivatorRegistered =>
       values['toastActivatorRegistered'] == true;
 
-  /// Toast display name set by `FlutterWnsPush.setToastIdentity` in this run,
-  /// empty otherwise.
+  /// The toast display name registered for [appUserModelId]: the default
+  /// name, or the one set by `FlutterWnsPush.setToastIdentity` (in this run or
+  /// an earlier one). Empty for a packaged app (the manifest holds it).
   String get toastDisplayName => values['toastDisplayName'] as String? ?? '';
+
+  /// The toast icon file registered for [appUserModelId] (`IconUri`), empty
+  /// for a packaged app or when none is registered.
+  String get toastIconUri => values['toastIconUri'] as String? ?? '';
 
   /// Last native error, empty when none.
   String get lastError => values['lastError'] as String? ?? '';

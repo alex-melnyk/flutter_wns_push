@@ -30,6 +30,22 @@ std::string HResultToString(HRESULT hr);
 // is usable as is.
 bool IsAlreadyRegisteredResult(HRESULT hr);
 
+// How a failed PushNotificationManager::Register() (or channel request) is
+// treated.
+// - kRuntimeMissing: REGDB_E_CLASSNOTREG (0x80040154). The Windows App Runtime
+//   framework package is there (the bootstrapper succeeded), but the classes
+//   that the runtime's Main and Singleton packages register are not: push
+//   cannot work until the runtime is installed with its installer. isSupported()
+//   is false and createChannel answers "unsupported".
+// - kTransient: anything else, for example 0x8007139F right after the PC
+//   starts. createChannel retries Register().
+enum class PushRegisterFailure { kTransient, kRuntimeMissing };
+PushRegisterFailure ClassifyPushRegisterFailure(HRESULT hr);
+
+// Why push is unsupported for a kRuntimeMissing failure, for example
+// "Windows App Runtime Singleton package missing (0x80040154)".
+std::string PushRuntimeMissingReason(HRESULT hr);
+
 // Returns the string stored under `key`, or nullptr when the key is missing or
 // the value is not a string.
 const std::string* GetString(const flutter::EncodableMap& map, const char* key);

@@ -23,6 +23,16 @@ bool IsAlreadyRegisteredResult(HRESULT hr) {
   return hr == HRESULT_FROM_WIN32(ERROR_ALREADY_REGISTERED);
 }
 
+PushRegisterFailure ClassifyPushRegisterFailure(HRESULT hr) {
+  return hr == REGDB_E_CLASSNOTREG ? PushRegisterFailure::kRuntimeMissing
+                                   : PushRegisterFailure::kTransient;
+}
+
+std::string PushRuntimeMissingReason(HRESULT hr) {
+  return "Windows App Runtime Singleton package missing (" +
+         HResultToString(hr) + ")";
+}
+
 const std::string* GetString(const flutter::EncodableMap& map,
                              const char* key) {
   auto it = map.find(flutter::EncodableValue(key));

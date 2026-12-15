@@ -215,7 +215,8 @@ Future<void> setToastName() async {
 - Errors come back as `PlatformException`: `bad_args` (empty name, relative path, missing
   file, unsupported format), `unsupported` (no AUMID could be determined),
   `toast_identity_failed` (the registry could not be written). The message is also in
-  `getStatus().lastError`, and `getStatus().toastDisplayName` shows the name set in this run.
+  `getStatus().lastError`. `getStatus().toastDisplayName` and `toastIconUri` show the name and
+  icon registered for the app, also after a restart.
 
 ## Rich toasts
 

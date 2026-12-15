@@ -132,6 +132,32 @@ TEST(HResultToString, FormatsAsEightHexDigits) {
   EXPECT_EQ(HResultToString(static_cast<HRESULT>(0x12)), "0x00000012");
 }
 
+// --- ClassifyPushRegisterFailure -------------------------------------------
+
+TEST(ClassifyPushRegisterFailure, ClassNotRegisteredMeansRuntimeMissing) {
+  EXPECT_EQ(ClassifyPushRegisterFailure(REGDB_E_CLASSNOTREG),
+            PushRegisterFailure::kRuntimeMissing);
+  EXPECT_EQ(ClassifyPushRegisterFailure(static_cast<HRESULT>(0x80040154)),
+            PushRegisterFailure::kRuntimeMissing);
+}
+
+TEST(ClassifyPushRegisterFailure, OtherErrorsAreTransient) {
+  // ERROR_INVALID_STATE right after the PC starts: createChannel retries.
+  EXPECT_EQ(ClassifyPushRegisterFailure(static_cast<HRESULT>(0x8007139F)),
+            PushRegisterFailure::kTransient);
+  EXPECT_EQ(ClassifyPushRegisterFailure(E_FAIL), PushRegisterFailure::kTransient);
+  EXPECT_EQ(ClassifyPushRegisterFailure(E_ACCESSDENIED),
+            PushRegisterFailure::kTransient);
+  EXPECT_EQ(ClassifyPushRegisterFailure(
+                HRESULT_FROM_WIN32(ERROR_ALREADY_REGISTERED)),
+            PushRegisterFailure::kTransient);
+}
+
+TEST(PushRuntimeMissingReason, NamesTheSingletonAndTheHresult) {
+  EXPECT_EQ(PushRuntimeMissingReason(REGDB_E_CLASSNOTREG),
+            "Windows App Runtime Singleton package missing (0x80040154)");
+}
+
 // --- IsAlreadyRegisteredResult ---------------------------------------------
 
 TEST(IsAlreadyRegisteredResult, AcceptsErrorAlreadyRegistered) {

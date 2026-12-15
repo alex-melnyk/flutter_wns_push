@@ -231,6 +231,27 @@ void main() {
       expect(s.pushSupported, isFalse);
     });
 
+    test('push unsupported reason and registered toast identity', () {
+      final s = WnsStatus.fromMap({
+        'bootstrapped': true,
+        'pushSupported': true,
+        'pushRegistered': false,
+        'pushUnsupportedReason':
+            'Windows App Runtime Singleton package missing (0x80040154)',
+        'toastDisplayName': 'WNS Push Example',
+        'toastIconUri': r'C:\App\data\icon.ico',
+      });
+      expect(
+        s.pushUnsupportedReason,
+        'Windows App Runtime Singleton package missing (0x80040154)',
+      );
+      expect(s.toastDisplayName, 'WNS Push Example');
+      expect(s.toastIconUri, r'C:\App\data\icon.ico');
+      final empty = WnsStatus.fromMap(const {});
+      expect(empty.pushUnsupportedReason, '');
+      expect(empty.toastIconUri, '');
+    });
+
     test('toast backend none and wrong types fall back safely', () {
       final s = WnsStatus.fromMap({
         'toastBackend': 'none',

@@ -39,6 +39,18 @@ WNS push still needs the runtime.
   `-WnsToastActivated` argument.
 * Push without the runtime: `isSupported()` is `false`, `createChannel` fails with
   `unsupported`, and the reason is in `getStatus().lastError`; toasts keep working.
+* Fix: with only the Windows App Runtime framework package installed (Main, Singleton and DDLM
+  missing; on some PCs the framework cannot be removed because the App Installer depends on
+  it), `isSupported()` returned `true` and `createChannel` failed with `channel_failed`
+  `0x80040154`. When `PushNotificationManager.Register()` fails with `0x80040154`
+  (REGDB_E_CLASSNOTREG), at start-up or in the retry inside `createChannel`, push is now
+  unsupported: `isSupported()` is `false`, `createChannel` fails with `unsupported`, and
+  `getStatus().pushUnsupportedReason` and `lastError` say "Windows App Runtime Singleton package
+  missing (0x80040154)". Other `Register()` errors stay transient and `createChannel` retries
+  them.
+* `getStatus().toastDisplayName` now reports the display name registered for the app's
+  AppUserModelID from start-up on (also one set by `setToastIdentity` in an earlier run), and
+  the new `toastIconUri` reports the registered icon file.
   `AppNotificationManager.Register()` is no longer called anywhere, so setting up push cannot
   replace the toast activator.
 * **New: rich toasts from Dart, no hand-written XML.** `showRichToast(WnsToast, tag:, group:)`

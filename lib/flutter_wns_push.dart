@@ -19,7 +19,8 @@ class FlutterWnsPush {
       FlutterWnsPushPlatform.instance;
 
   /// Whether the Windows App Runtime was found and push is supported in this
-  /// process. `false` on other platforms.
+  /// process. `false` on other platforms, and when the runtime's Singleton
+  /// package is missing ([WnsStatus.pushUnsupportedReason]).
   ///
   /// Toasts do not depend on it: [showToast] and the other toast calls work
   /// without the Windows App Runtime. Check [WnsStatus.toastBackend] for them.
@@ -33,7 +34,9 @@ class FlutterWnsPush {
   /// [remoteId] is the GUID of the Microsoft Entra app registration that the
   /// server uses to get its WNS token (see the README for which of the two
   /// IDs to pass). Throws a `PlatformException` with code `channel_failed`
-  /// and the HRESULT in `details` when WNS refuses.
+  /// and the HRESULT in `details` when WNS refuses, and with code
+  /// `unsupported` when push is not available in this process (see
+  /// [isSupported] and [WnsStatus.pushUnsupportedReason]).
   static Future<WnsChannel> createChannel(String remoteId) =>
       _platform.createChannel(remoteId);
 
