@@ -206,7 +206,62 @@ void main() {
       expect(s.pushRegistered, isFalse);
       expect(s.toastRegistered, isFalse);
       expect(s.toastDisplayName, '');
+      expect(s.toastBackend, 'none');
+      expect(s.appUserModelId, '');
+      expect(s.toastActivatorClsid, '');
+      expect(s.toastActivatorRegistered, isFalse);
       expect(s.lastError, '');
+    });
+
+    test('classic toast backend fields', () {
+      final s = WnsStatus.fromMap({
+        'toastBackend': 'classic',
+        'toastRegistered': true,
+        'appUserModelId': '{0A1B2C3D-4E5F-0607-0809-AABBCCDDEEFF}',
+        'toastActivatorClsid': '{11111111-2222-5333-8444-555555555555}',
+        'toastActivatorRegistered': true,
+        'pushSupported': false,
+      });
+      expect(s.toastBackend, 'classic');
+      expect(s.toastRegistered, isTrue);
+      expect(s.appUserModelId, '{0A1B2C3D-4E5F-0607-0809-AABBCCDDEEFF}');
+      expect(s.toastActivatorClsid, '{11111111-2222-5333-8444-555555555555}');
+      expect(s.toastActivatorRegistered, isTrue);
+      // Toasts work without push (no Windows App Runtime).
+      expect(s.pushSupported, isFalse);
+    });
+
+    test('push unsupported reason and registered toast identity', () {
+      final s = WnsStatus.fromMap({
+        'bootstrapped': true,
+        'pushSupported': true,
+        'pushRegistered': false,
+        'pushUnsupportedReason':
+            'Windows App Runtime Singleton package missing (0x80040154)',
+        'toastDisplayName': 'WNS Push Example',
+        'toastIconUri': r'C:\App\data\icon.ico',
+      });
+      expect(
+        s.pushUnsupportedReason,
+        'Windows App Runtime Singleton package missing (0x80040154)',
+      );
+      expect(s.toastDisplayName, 'WNS Push Example');
+      expect(s.toastIconUri, r'C:\App\data\icon.ico');
+      final empty = WnsStatus.fromMap(const {});
+      expect(empty.pushUnsupportedReason, '');
+      expect(empty.toastIconUri, '');
+    });
+
+    test('toast backend none and wrong types fall back safely', () {
+      final s = WnsStatus.fromMap({
+        'toastBackend': 'none',
+        'appUserModelId': null,
+        'toastActivatorRegistered': 'yes',
+      });
+      expect(s.toastBackend, 'none');
+      expect(s.toastRegistered, isFalse);
+      expect(s.appUserModelId, '');
+      expect(s.toastActivatorRegistered, isFalse);
     });
 
     test('null lastError becomes an empty string', () {

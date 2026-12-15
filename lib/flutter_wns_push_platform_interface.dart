@@ -2,6 +2,7 @@ import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
 import 'flutter_wns_push_method_channel.dart';
 import 'src/models.dart';
+import 'src/toast.dart';
 
 /// The interface that platform implementations of `flutter_wns_push` extend.
 abstract class FlutterWnsPushPlatform extends PlatformInterface {
@@ -49,6 +50,50 @@ abstract class FlutterWnsPushPlatform extends PlatformInterface {
   Future<bool> setToastIdentity({
     required String displayName,
     required String iconPath,
+  }) => throw UnimplementedError();
+
+  Future<void> showRichToast(WnsToast toast, {String? tag, String? group}) =>
+      throw UnimplementedError();
+
+  Future<bool> updateToastProgress({
+    required String tag,
+    String? group,
+    required WnsToastProgress progress,
+  }) => throw UnimplementedError();
+
+  Future<void> scheduleToast({
+    required String id,
+    required DateTime deliveryTime,
+    WnsToast? toast,
+    String? title,
+    String? body,
+    String? arguments,
+    String? xml,
+    String? tag,
+    String? group,
+  }) => throw UnimplementedError();
+
+  Future<int> cancelScheduledToasts({
+    String? id,
+    String? tag,
+    String? group,
+    bool all = false,
+  }) => throw UnimplementedError();
+
+  Future<List<WnsScheduledToast>> getScheduledToasts() =>
+      throw UnimplementedError();
+
+  Future<void> setBadgeCount(int count) => throw UnimplementedError();
+
+  Future<void> setBadgeGlyph(WnsBadgeGlyph glyph) => throw UnimplementedError();
+
+  Future<void> clearBadge() => throw UnimplementedError();
+
+  Future<WnsToastClickSupport> getToastClickSupport() =>
+      throw UnimplementedError();
+
+  Future<List<WnsToastRegistration>> cleanUpToastRegistrations({
+    bool dryRun = true,
   }) => throw UnimplementedError();
 
   Stream<String> get onRawMessage => throw UnimplementedError();

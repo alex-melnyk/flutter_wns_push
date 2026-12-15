@@ -52,7 +52,7 @@
         <com:Extension Category="windows.comServer">
           <com:ComServer>
             <com:ExeServer Executable="flutter_wns_push_example.exe"
-                           Arguments="----AppNotificationActivated:"
+                           Arguments="-WnsToastActivated"
                            DisplayName="Toast activator">
               <com:Class Id="@TOAST_CLSID@" DisplayName="Toast activator" />
             </com:ExeServer>

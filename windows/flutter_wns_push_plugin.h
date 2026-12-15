@@ -12,6 +12,11 @@
 #include <vector>
 
 #include "main_thread_dispatcher.h"
+#include "plugin_utils.h"
+
+namespace winrt {
+struct hresult_error;
+}
 
 namespace flutter_wns_push {
 
@@ -48,6 +53,25 @@ class FlutterWnsPushPlugin : public flutter::Plugin {
   struct Impl;
 
   void Initialize();
+  // Toast identity (AppUserModelID, registry) and the COM toast activator.
+  void InitializeToasts();
+  // Windows App Runtime bootstrap and push registration.
+  void InitializePush();
+  // What started the process when it was not a toast click: launch or push.
+  flutter::EncodableMap ReadPushActivation();
+  // A toast click, on the platform thread.
+  void OnToastActivated(const std::wstring& arguments,
+                        const UserInput& user_input);
+  // Sets the initial activation and answers waiting getInitialActivation
+  // calls. Only the first call has an effect.
+  void ResolveInitialActivation(flutter::EncodableMap activation);
+  // Replies "unsupported" and returns false when no toast backend is usable.
+  // Records a failed push Register() or channel request. Returns true (and
+  // makes push unsupported) when the runtime's packages are missing.
+  bool NotePushRegisterFailure(const std::string& where,
+                               const winrt::hresult_error& error);
+  bool ToastsAvailable(
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>& result);
   void CreateChannel(
       const std::string& remote_id,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
@@ -61,6 +85,24 @@ class FlutterWnsPushPlugin : public flutter::Plugin {
   void RemoveToasts(
       const std::string& method, const flutter::EncodableMap& args,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  void UpdateToastProgress(
+      const flutter::EncodableMap& args,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  // setBadge and clearBadge.
+  void Badge(
+      const std::string& method, const flutter::EncodableMap& args,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  // scheduleToast, cancelScheduledToasts and getScheduledToasts.
+  void ScheduledToasts(
+      const std::string& method, const flutter::EncodableMap& args,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  void CleanUpToastRegistrations(
+      const flutter::EncodableMap& args,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  flutter::EncodableMap ToastClickSupportMap() const;
+  // Removes this exe's toast activators left by plugin 0.3.x (Windows App
+  // SDK) that no AppUserModelID names any more.
+  void RemoveOrphanLegacyActivators();
   flutter::EncodableMap Status() const;
 
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>

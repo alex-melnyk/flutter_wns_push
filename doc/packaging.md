@@ -6,7 +6,7 @@ The plugin checks at startup whether the process has package identity
 
 | | Unpackaged | Packaged (MSIX) | Sparse package |
 |---|---|---|---|
-| Runtime | Bootstrapper (the plugin calls it) | Framework dependency in the manifest | Framework dependency in the manifest |
+| Runtime (push only) | Bootstrapper (the plugin calls it) | Framework dependency in the manifest | Framework dependency in the manifest |
 | Identity | None | Yes | Yes |
 | Push while running | Yes | Yes | Yes |
 | Push starts a closed app | No | Yes | Yes |
@@ -14,7 +14,9 @@ The plugin checks at startup whether the process has package identity
 
 ## Unpackaged
 
-No manifest changes. The plugin calls `MddBootstrapInitialize2` for Windows App Runtime 1.8, so:
+No manifest changes. Toasts need no runtime: at start-up the plugin registers the app's toast
+identity and its toast activator per user (see [client](client.md#toast-identity-registry-and-clicks)).
+For push the plugin calls `MddBootstrapInitialize2` for Windows App Runtime 1.8, so:
 
 - Install the runtime on the user's PC ([setup](setup.md)).
 - Ship `Microsoft.WindowsAppRuntime.Bootstrap.dll` next to the exe (the build copies it).
@@ -56,13 +58,20 @@ The class id is the **remote ID** you pass to `createChannel` (an Entra app GUID
 
 ### 3. Toast activator (starts a closed app on a toast click)
 
+The plugin shows toasts with the classic `Windows.UI.Notifications` API and registers its own
+toast activator (`INotificationActivationCallback`) for the CLSID it reads from
+`ToastActivatorCLSID` in the installed `AppxManifest.xml`. The `com:ExeServer` arguments can be
+anything; the plugin treats `-WnsToastActivated`, `----AppNotificationActivated:` (manifests
+written for 0.3.x keep working) and `-Embedding` as a toast start. Any fixed GUID of your own
+works as the CLSID; `getStatus().toastActivatorClsid` shows the one found.
+
 ```xml
 <desktop:Extension Category="windows.toastNotificationActivation">
   <desktop:ToastNotificationActivation ToastActivatorCLSID="<toast clsid GUID>" />
 </desktop:Extension>
 <com:Extension Category="windows.comServer">
   <com:ComServer>
-    <com:ExeServer Executable="MyApp.exe" Arguments="----AppNotificationActivated:"
+    <com:ExeServer Executable="MyApp.exe" Arguments="-WnsToastActivated"
                    DisplayName="Toast activator">
       <com:Class Id="<toast clsid GUID>" DisplayName="Toast activator" />
     </com:ExeServer>

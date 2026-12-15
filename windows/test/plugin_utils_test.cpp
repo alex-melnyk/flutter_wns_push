@@ -132,6 +132,32 @@ TEST(HResultToString, FormatsAsEightHexDigits) {
   EXPECT_EQ(HResultToString(static_cast<HRESULT>(0x12)), "0x00000012");
 }
 
+// --- ClassifyPushRegisterFailure -------------------------------------------
+
+TEST(ClassifyPushRegisterFailure, ClassNotRegisteredMeansRuntimeMissing) {
+  EXPECT_EQ(ClassifyPushRegisterFailure(REGDB_E_CLASSNOTREG),
+            PushRegisterFailure::kRuntimeMissing);
+  EXPECT_EQ(ClassifyPushRegisterFailure(static_cast<HRESULT>(0x80040154)),
+            PushRegisterFailure::kRuntimeMissing);
+}
+
+TEST(ClassifyPushRegisterFailure, OtherErrorsAreTransient) {
+  // ERROR_INVALID_STATE right after the PC starts: createChannel retries.
+  EXPECT_EQ(ClassifyPushRegisterFailure(static_cast<HRESULT>(0x8007139F)),
+            PushRegisterFailure::kTransient);
+  EXPECT_EQ(ClassifyPushRegisterFailure(E_FAIL), PushRegisterFailure::kTransient);
+  EXPECT_EQ(ClassifyPushRegisterFailure(E_ACCESSDENIED),
+            PushRegisterFailure::kTransient);
+  EXPECT_EQ(ClassifyPushRegisterFailure(
+                HRESULT_FROM_WIN32(ERROR_ALREADY_REGISTERED)),
+            PushRegisterFailure::kTransient);
+}
+
+TEST(PushRuntimeMissingReason, NamesTheSingletonAndTheHresult) {
+  EXPECT_EQ(PushRuntimeMissingReason(REGDB_E_CLASSNOTREG),
+            "Windows App Runtime Singleton package missing (0x80040154)");
+}
+
 // --- IsAlreadyRegisteredResult ---------------------------------------------
 
 TEST(IsAlreadyRegisteredResult, AcceptsErrorAlreadyRegistered) {
@@ -581,48 +607,327 @@ TEST(ValidateToastTag, CountsUtf16CodeUnitsNotBytes) {
   EXPECT_NE(ValidateToastTag(&value, "group", false, nullptr), "");
 }
 
-// --- Toast activation -------------------------------------------------------
+// --- Toast activation command line ------------------------------------------
 
-constexpr wchar_t kToastClickCommandLine[] =
+constexpr wchar_t kOurToastClick[] =
+    LR"("C:\Program Files\App\app.exe" -WnsToastActivated -Embedding)";
+constexpr wchar_t kSdkToastClick[] =
     LR"("C:\Program Files\App\app.exe" ----AppNotificationActivated:)";
+constexpr wchar_t kPlainLaunch[] = LR"("C:\Program Files\App\app.exe")";
+constexpr wchar_t kPushServerStart[] =
+    LR"("C:\App\app.exe" ----WindowsAppRuntimePushServer:-Payload:"x" -Embedding)";
+constexpr wchar_t kEmbeddingOnly[] = LR"("C:\App\app.exe" -Embedding)";
+constexpr wchar_t kSlashEmbedding[] = LR"("C:\App\app.exe" /Embedding)";
+constexpr wchar_t kFlagInExePath[] =
+    LR"("C:\-WnsToastActivated\app.exe" --verbose)";
+constexpr wchar_t kFlagOtherCase[] = LR"(app.exe -wnstoastactivated)";
 
-TEST(IsToastActivationCommandLine, DetectsToastActivatorArgument) {
-  EXPECT_TRUE(IsToastActivationCommandLine(kToastClickCommandLine));
+TEST(IsToastActivationCommandLine, DetectsOurActivatorArgument) {
+  EXPECT_TRUE(IsToastActivationCommandLine(kOurToastClick));
+  EXPECT_TRUE(IsToastActivationCommandLine(kFlagOtherCase));
+}
+
+TEST(IsToastActivationCommandLine, DetectsWindowsAppSdkActivatorArgument) {
+  EXPECT_TRUE(IsToastActivationCommandLine(kSdkToastClick));
   EXPECT_TRUE(IsToastActivationCommandLine(
       L"app.exe ----AppNotificationActivated:extra"));
 }
 
+TEST(IsToastActivationCommandLine, DetectsEmbeddingAlone) {
+  EXPECT_TRUE(IsToastActivationCommandLine(kEmbeddingOnly));
+  EXPECT_TRUE(IsToastActivationCommandLine(kSlashEmbedding));
+}
+
 TEST(IsToastActivationCommandLine, IgnoresOtherCommandLines) {
   EXPECT_FALSE(IsToastActivationCommandLine(L""));
-  EXPECT_FALSE(IsToastActivationCommandLine(L"\"C:\\App\\app.exe\""));
-  EXPECT_FALSE(IsToastActivationCommandLine(
-      L"app.exe ----WindowsAppRuntimePushServer:-Payload:\"x\""));
+  EXPECT_FALSE(IsToastActivationCommandLine(L"   "));
+  EXPECT_FALSE(IsToastActivationCommandLine(kPlainLaunch));
+  EXPECT_FALSE(IsToastActivationCommandLine(kPushServerStart));
   EXPECT_FALSE(IsToastActivationCommandLine(L"app.exe AppNotificationActivated"));
+  EXPECT_FALSE(IsToastActivationCommandLine(L"app.exe -WnsToastActivatedX"));
 }
 
-TEST(CanReadActivatedEventArgs, NormalLaunchIsAlwaysSafe) {
-  EXPECT_TRUE(CanReadActivatedEventArgs(true, L"\"C:\\App\\app.exe\""));
-  EXPECT_TRUE(CanReadActivatedEventArgs(false, L"\"C:\\App\\app.exe\""));
+TEST(IsToastActivationCommandLine, IgnoresTheExePath) {
+  EXPECT_FALSE(IsToastActivationCommandLine(kFlagInExePath));
 }
 
-TEST(CanReadActivatedEventArgs, ToastClickNeedsRegistration) {
-  EXPECT_TRUE(CanReadActivatedEventArgs(true, kToastClickCommandLine));
-  EXPECT_FALSE(CanReadActivatedEventArgs(false, kToastClickCommandLine));
+TEST(CanReadActivatedEventArgs, OnlyWhenNotAToastClick) {
+  EXPECT_TRUE(CanReadActivatedEventArgs(kPlainLaunch));
+  EXPECT_TRUE(CanReadActivatedEventArgs(kPushServerStart));
+  EXPECT_FALSE(CanReadActivatedEventArgs(kOurToastClick));
+  EXPECT_FALSE(CanReadActivatedEventArgs(kSdkToastClick));
 }
 
-TEST(IsSameAppUserModelId, BothEmpty) {
-  EXPECT_TRUE(IsSameAppUserModelId(L"", L""));
+// --- AppUserModelID and activator identity ----------------------------------
+
+constexpr wchar_t kExePath[] = LR"(C:\Program Files\My App\my_app.exe)";
+
+TEST(MakeToastActivatorCommand, QuotesThePathAndAddsTheFlag) {
+  const std::wstring expected =
+      LR"("C:\Program Files\My App\my_app.exe" -WnsToastActivated)";
+  EXPECT_EQ(MakeToastActivatorCommand(kExePath), expected);
 }
 
-TEST(IsSameAppUserModelId, IgnoresCase) {
-  EXPECT_TRUE(IsSameAppUserModelId(L"Vendor.App", L"vendor.app"));
+TEST(MakeToastActivatorCommand, IsDetectedAsAToastClick) {
+  const std::wstring command = MakeToastActivatorCommand(kExePath) + L" -Embedding";
+  EXPECT_TRUE(IsToastActivationCommandLine(command));
 }
 
-TEST(IsSameAppUserModelId, DetectsChange) {
-  EXPECT_FALSE(IsSameAppUserModelId(L"", L"Vendor.App"));
-  EXPECT_FALSE(IsSameAppUserModelId(L"Vendor.App", L""));
-  EXPECT_FALSE(IsSameAppUserModelId(L"Vendor.App", L"Vendor.App2"));
-  EXPECT_FALSE(IsSameAppUserModelId(L"Vendor.App", L"Vendor.Apq"));
+TEST(ExePathToAppIdKeyName, LowerCaseWithDotsLikeTheWindowsAppSdk) {
+  const std::wstring expected = L"c:.program files.my app.my_app.exe";
+  EXPECT_EQ(ExePathToAppIdKeyName(kExePath), expected);
+}
+
+TEST(DefaultToastDisplayName, UsesTheFileNameUpToTheFirstDot) {
+  EXPECT_EQ(DefaultToastDisplayName(kExePath), L"My_app");
+  EXPECT_EQ(DefaultToastDisplayName(L"D:\\a\\b.c.exe"), L"B");
+  EXPECT_EQ(DefaultToastDisplayName(L"app"), L"App");
+  EXPECT_EQ(DefaultToastDisplayName(L""), L"");
+}
+
+TEST(MakeNameBasedUuid, MatchesTheRfc4122Version5Vector) {
+  // uuid.uuid5(uuid.NAMESPACE_DNS, "www.example.com") in Python.
+  const GUID dns = {0x6ba7b810, 0x9dad, 0x11d1,
+                    {0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8}};
+  const GUID uuid = MakeNameBasedUuid(dns, "www.example.com");
+  EXPECT_EQ(GuidToString(uuid), L"{2ED6657D-E927-568B-95E1-2665A8AEA6A2}");
+}
+
+TEST(ToastActivatorClsid, IsStableAndIgnoresCase) {
+  const GUID a = ToastActivatorClsid(L"Vendor.App");
+  EXPECT_TRUE(IsEqualGUID(a, ToastActivatorClsid(L"Vendor.App")));
+  EXPECT_TRUE(IsEqualGUID(a, ToastActivatorClsid(L"vendor.app")));
+}
+
+TEST(ToastActivatorClsid, DiffersBetweenApps) {
+  EXPECT_FALSE(IsEqualGUID(ToastActivatorClsid(L"Vendor.App"),
+                           ToastActivatorClsid(L"Vendor.App2")));
+  EXPECT_FALSE(IsEqualGUID(
+      ToastActivatorClsid(L"{11111111-2222-3333-4444-555555555555}"),
+      ToastActivatorClsid(L"{11111111-2222-3333-4444-555555555556}")));
+}
+
+TEST(ToastActivatorClsid, IsAVersion5Uuid) {
+  const GUID clsid = ToastActivatorClsid(L"Vendor.App");
+  EXPECT_EQ(clsid.Data3 >> 12, 5);
+  EXPECT_EQ(clsid.Data4[0] & 0xC0, 0x80);
+}
+
+TEST(GuidToString, IsBracedUpperCase) {
+  const GUID guid = {0x0a1b2c3d, 0x4e5f, 0x0607,
+                     {0x08, 0x09, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff}};
+  EXPECT_EQ(GuidToString(guid), L"{0A1B2C3D-4E5F-0607-0809-AABBCCDDEEFF}");
+  GUID parsed{};
+  ASSERT_TRUE(ParseGuid(WideToUtf8(GuidToString(guid)), &parsed));
+  EXPECT_TRUE(IsEqualGUID(parsed, guid));
+}
+
+// --- Registry planning ------------------------------------------------------
+
+namespace {
+
+ToastRegistryTarget StartupTarget() {
+  ToastRegistryTarget target;
+  target.display_name = L"My_app";
+  target.icon_uri = L"C:\\Users\\u\\AppData\\Local\\flutter_wns_push\\x.png";
+  target.custom_activator = L"{AAAAAAAA-BBBB-5CCC-8DDD-EEEEEEEEEEEE}";
+  target.local_server = L"\"C:\\App\\my_app.exe\" -WnsToastActivated";
+  return target;
+}
+
+ToastRegistryState Registered(const ToastRegistryTarget& target) {
+  ToastRegistryState state;
+  state.display_name = target.display_name;
+  state.icon_uri = target.icon_uri;
+  state.icon_exists = true;
+  state.custom_activator = target.custom_activator;
+  state.local_server = target.local_server;
+  return state;
+}
+
+bool Has(const std::vector<ToastRegistryWrite>& writes,
+         ToastRegistryValue value, const std::wstring& data) {
+  for (const auto& write : writes) {
+    if (write.value == value && write.data == data) return true;
+  }
+  return false;
+}
+
+}  // namespace
+
+TEST(PlanToastRegistryWrites, WritesEverythingOnAFreshPc) {
+  const ToastRegistryTarget target = StartupTarget();
+  const auto writes = PlanToastRegistryWrites(ToastRegistryState{}, target);
+  EXPECT_EQ(writes.size(), 4u);
+  EXPECT_TRUE(Has(writes, ToastRegistryValue::kDisplayName, target.display_name));
+  EXPECT_TRUE(Has(writes, ToastRegistryValue::kIconUri, target.icon_uri));
+  EXPECT_TRUE(Has(writes, ToastRegistryValue::kCustomActivator,
+                  target.custom_activator));
+  EXPECT_TRUE(Has(writes, ToastRegistryValue::kLocalServer, target.local_server));
+}
+
+TEST(PlanToastRegistryWrites, WritesNothingWhenUpToDate) {
+  const ToastRegistryTarget target = StartupTarget();
+  EXPECT_TRUE(PlanToastRegistryWrites(Registered(target), target).empty());
+}
+
+TEST(PlanToastRegistryWrites, ActivatorComparisonIgnoresCase) {
+  const ToastRegistryTarget target = StartupTarget();
+  ToastRegistryState state = Registered(target);
+  state.custom_activator = L"{aaaaaaaa-bbbb-5ccc-8ddd-eeeeeeeeeeee}";
+  state.local_server = L"\"c:\\app\\MY_APP.exe\" -wnstoastactivated";
+  EXPECT_TRUE(PlanToastRegistryWrites(state, target).empty());
+}
+
+TEST(PlanToastRegistryWrites, ReplacesTheWindowsAppSdkActivator) {
+  // Left by AppNotificationManager.Register() of plugin 0.3.x.
+  const ToastRegistryTarget target = StartupTarget();
+  ToastRegistryState state = Registered(target);
+  state.custom_activator = L"{AC1665F9-0000-0000-0000-000000000000}";
+  state.local_server = std::nullopt;
+  const auto writes = PlanToastRegistryWrites(state, target);
+  EXPECT_EQ(writes.size(), 2u);
+  EXPECT_TRUE(Has(writes, ToastRegistryValue::kCustomActivator,
+                  target.custom_activator));
+  EXPECT_TRUE(Has(writes, ToastRegistryValue::kLocalServer, target.local_server));
+}
+
+TEST(PlanToastRegistryWrites, RewritesTheServerWhenTheExeMoved) {
+  const ToastRegistryTarget target = StartupTarget();
+  ToastRegistryState state = Registered(target);
+  state.local_server = L"\"C:\\Old\\my_app.exe\" -WnsToastActivated";
+  const auto writes = PlanToastRegistryWrites(state, target);
+  ASSERT_EQ(writes.size(), 1u);
+  EXPECT_EQ(writes[0].value, ToastRegistryValue::kLocalServer);
+}
+
+TEST(PlanToastRegistryWrites, StartupKeepsAnExistingNameAndIcon) {
+  const ToastRegistryTarget target = StartupTarget();
+  ToastRegistryState state = Registered(target);
+  state.display_name = L"Name from setToastIdentity";
+  state.icon_uri = L"C:\\App\\custom.png";
+  EXPECT_TRUE(PlanToastRegistryWrites(state, target).empty());
+}
+
+TEST(PlanToastRegistryWrites, StartupReplacesAMissingIconFile) {
+  const ToastRegistryTarget target = StartupTarget();
+  ToastRegistryState state = Registered(target);
+  state.icon_uri = L"C:\\Gone\\icon.png";
+  state.icon_exists = false;
+  const auto writes = PlanToastRegistryWrites(state, target);
+  ASSERT_EQ(writes.size(), 1u);
+  EXPECT_TRUE(Has(writes, ToastRegistryValue::kIconUri, target.icon_uri));
+}
+
+TEST(PlanToastRegistryWrites, StartupFillsAnEmptyName) {
+  const ToastRegistryTarget target = StartupTarget();
+  ToastRegistryState state = Registered(target);
+  state.display_name = L"";
+  const auto writes = PlanToastRegistryWrites(state, target);
+  ASSERT_EQ(writes.size(), 1u);
+  EXPECT_EQ(writes[0].value, ToastRegistryValue::kDisplayName);
+}
+
+TEST(PlanToastRegistryWrites, NoIconTargetLeavesTheIcon) {
+  ToastRegistryTarget target = StartupTarget();
+  target.icon_uri.clear();
+  ToastRegistryState state = Registered(StartupTarget());
+  state.icon_uri = std::nullopt;
+  EXPECT_TRUE(PlanToastRegistryWrites(state, target).empty());
+}
+
+TEST(PlanToastRegistryWrites, SetToastIdentityReplacesNameAndIcon) {
+  ToastRegistryTarget target = StartupTarget();
+  ToastRegistryState state = Registered(target);
+  target.display_name = L"My App";
+  target.icon_uri = L"C:\\App\\data\\icon.png";
+  target.replace_identity = true;
+  const auto writes = PlanToastRegistryWrites(state, target);
+  EXPECT_EQ(writes.size(), 2u);
+  EXPECT_TRUE(Has(writes, ToastRegistryValue::kDisplayName, L"My App"));
+  EXPECT_TRUE(Has(writes, ToastRegistryValue::kIconUri, target.icon_uri));
+}
+
+TEST(PlanToastRegistryWrites, SetToastIdentityWritesNothingWhenSame) {
+  ToastRegistryTarget target = StartupTarget();
+  target.replace_identity = true;
+  EXPECT_TRUE(PlanToastRegistryWrites(Registered(target), target).empty());
+}
+
+// --- Package manifest -------------------------------------------------------
+
+TEST(FindToastActivatorClsid, ReadsTheAttribute) {
+  const std::string manifest =
+      "<Extensions><desktop:Extension Category=\"windows.toastNotificationActivation\">"
+      "<desktop:ToastNotificationActivation "
+      "ToastActivatorCLSID=\"a1b2c3d4-0000-4000-8000-0000000000aa\" />"
+      "</desktop:Extension></Extensions>";
+  EXPECT_EQ(FindToastActivatorClsid(manifest),
+            L"{A1B2C3D4-0000-4000-8000-0000000000AA}");
+}
+
+TEST(FindToastActivatorClsid, AcceptsBracesSingleQuotesAndSpaces) {
+  const std::string manifest =
+      "<x ToastActivatorCLSID = '{A1B2C3D4-0000-4000-8000-0000000000AA}'/>";
+  EXPECT_EQ(FindToastActivatorClsid(manifest),
+            L"{A1B2C3D4-0000-4000-8000-0000000000AA}");
+}
+
+TEST(FindToastActivatorClsid, EmptyWhenMissingOrInvalid) {
+  EXPECT_EQ(FindToastActivatorClsid(""), L"");
+  EXPECT_EQ(FindToastActivatorClsid("<Package><Applications/></Package>"), L"");
+  EXPECT_EQ(FindToastActivatorClsid("<x ToastActivatorCLSID=\"@TOAST_CLSID@\"/>"),
+            L"");
+}
+
+// --- Activation arguments ---------------------------------------------------
+
+TEST(UserInputFromActivation, CopiesPairs) {
+  const NOTIFICATION_USER_INPUT_DATA data[] = {{L"reply", L"hello"},
+                                               {L"choice", L""}};
+  const UserInput input = UserInputFromActivation(data, 2);
+  ASSERT_EQ(input.size(), 2u);
+  EXPECT_EQ(input[0].first, L"reply");
+  EXPECT_EQ(input[0].second, L"hello");
+  EXPECT_EQ(input[1].first, L"choice");
+  EXPECT_EQ(input[1].second, L"");
+}
+
+TEST(UserInputFromActivation, SkipsNullKeysAndKeepsNullValuesEmpty) {
+  const NOTIFICATION_USER_INPUT_DATA data[] = {{nullptr, L"x"},
+                                               {L"k", nullptr}};
+  const UserInput input = UserInputFromActivation(data, 2);
+  ASSERT_EQ(input.size(), 1u);
+  EXPECT_EQ(input[0].first, L"k");
+  EXPECT_EQ(input[0].second, L"");
+}
+
+TEST(UserInputFromActivation, NullOrEmpty) {
+  EXPECT_TRUE(UserInputFromActivation(nullptr, 3).empty());
+  const NOTIFICATION_USER_INPUT_DATA data[] = {{L"k", L"v"}};
+  EXPECT_TRUE(UserInputFromActivation(data, 0).empty());
+}
+
+TEST(UserInputFromActivation, MapsToTheDartEvent) {
+  const NOTIFICATION_USER_INPUT_DATA data[] = {{L"reply", L"ok"}};
+  const EncodableMap map = MakeToastActivation(
+      L"action=open&id=7", UserInputFromActivation(data, 1),
+      ActivationKindName(ActivationKind::kToast));
+  EXPECT_EQ(std::get<std::string>(map.at(EncodableValue("arguments"))),
+            "action=open&id=7");
+  EXPECT_EQ(std::get<std::string>(map.at(EncodableValue("kind"))), "toast");
+  const auto& input = std::get<EncodableMap>(map.at(EncodableValue("userInput")));
+  EXPECT_EQ(std::get<std::string>(input.at(EncodableValue("reply"))), "ok");
+}
+
+// --- Backend ----------------------------------------------------------------
+
+TEST(ToastBackend, ClassicOnlyWithAnIdentity) {
+  EXPECT_EQ(SelectToastBackend(true, true), ToastBackend::kClassic);
+  EXPECT_EQ(SelectToastBackend(true, false), ToastBackend::kNone);
+  EXPECT_EQ(SelectToastBackend(false, true), ToastBackend::kNone);
+  EXPECT_STREQ(ToastBackendName(ToastBackend::kClassic), "classic");
+  EXPECT_STREQ(ToastBackendName(ToastBackend::kNone), "none");
 }
 
 }  // namespace test

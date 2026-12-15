@@ -20,12 +20,13 @@ set(PLUGIN_NAME "flutter_wns_push_plugin")
 # Windows App SDK
 #
 # The plugin needs only the "Foundation" part of the Windows App SDK
-# (PushNotifications, AppNotifications, AppLifecycle and the bootstrapper),
+# (PushNotifications, AppLifecycle and the bootstrapper) for WNS push. Toasts
+# use the Windows.UI.Notifications API of Windows itself, not the SDK,
 # so it pulls the Microsoft.WindowsAppSDK.Foundation NuGet package (~6 MB)
 # instead of the full Microsoft.WindowsAppSDK meta package.
 #
-# The apps that use this plugin need the matching Windows App Runtime
-# (major.minor, see WNS_WINAPPSDK_MAJOR_MINOR) installed on the machine.
+# Push needs the matching Windows App Runtime (major.minor, see
+# WNS_WINAPPSDK_MAJOR_MINOR) installed on the machine; toasts do not.
 # -----------------------------------------------------------------------------
 set(WNS_WINAPPSDK_FOUNDATION_VERSION "1.8.260803002" CACHE STRING
   "Version of the Microsoft.WindowsAppSDK.Foundation NuGet package")
@@ -124,12 +125,18 @@ endif()
 
 # Any new source files that you add to the plugin should be added here.
 list(APPEND PLUGIN_SOURCES
+  "classic_toast.cpp"
+  "classic_toast.h"
   "flutter_wns_push_plugin.cpp"
   "flutter_wns_push_plugin.h"
   "main_thread_dispatcher.cpp"
   "main_thread_dispatcher.h"
   "plugin_utils.cpp"
   "plugin_utils.h"
+  "toast_content.cpp"
+  "toast_content.h"
+  "toast_registry.cpp"
+  "toast_registry.h"
 )
 
 # Define the plugin library target. Its name must not be changed (see comment
@@ -171,7 +178,7 @@ target_include_directories(${PLUGIN_NAME} INTERFACE
 target_link_libraries(${PLUGIN_NAME} PRIVATE
   flutter flutter_wrapper_plugin
   "${WNS_FOUNDATION_DIR}/lib/native/${WNS_ARCH}/Microsoft.WindowsAppRuntime.Bootstrap.lib"
-  windowsapp)
+  windowsapp bcrypt shell32 windowscodecs)
 
 # List of absolute paths to libraries that should be bundled with the plugin.
 # The bootstrapper DLL must sit next to the app's exe.
@@ -208,8 +215,14 @@ FetchContent_MakeAvailable(googletest)
 add_executable(${TEST_RUNNER}
   test/plugin_utils_test.cpp
   test/main_thread_dispatcher_test.cpp
+  test/toast_content_test.cpp
+  test/toast_registry_test.cpp
   "plugin_utils.cpp"
   "plugin_utils.h"
+  "toast_content.cpp"
+  "toast_content.h"
+  "toast_registry.cpp"
+  "toast_registry.h"
   "main_thread_dispatcher.cpp"
   "main_thread_dispatcher.h"
 )
@@ -217,7 +230,7 @@ apply_standard_settings(${TEST_RUNNER})
 target_include_directories(${TEST_RUNNER} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_definitions(${TEST_RUNNER} PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_link_libraries(${TEST_RUNNER} PRIVATE flutter_wrapper_plugin)
-target_link_libraries(${TEST_RUNNER} PRIVATE gtest_main ole32)
+target_link_libraries(${TEST_RUNNER} PRIVATE gtest_main ole32 bcrypt shell32)
 
 # flutter_wrapper_plugin has link dependencies on the Flutter DLL.
 add_custom_command(TARGET ${TEST_RUNNER} POST_BUILD

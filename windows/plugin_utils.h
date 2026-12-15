@@ -3,18 +3,20 @@
 
 #include <windows.h>
 #include <objbase.h>
+#include <notificationactivationcallback.h>
 
 #include <flutter/encodable_value.h>
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
-// Pure helpers of the plugin. They do not touch the Windows App SDK, so they
-// can be unit tested without WNS.
+// Pure helpers of the plugin. They do not touch the Windows App SDK or the
+// registry, so they can be unit tested without WNS.
 namespace flutter_wns_push {
 
 // Formats an HRESULT as "0x%08X".
@@ -28,6 +30,22 @@ std::string HResultToString(HRESULT hr);
 // is usable as is.
 bool IsAlreadyRegisteredResult(HRESULT hr);
 
+// How a failed PushNotificationManager::Register() (or channel request) is
+// treated.
+// - kRuntimeMissing: REGDB_E_CLASSNOTREG (0x80040154). The Windows App Runtime
+//   framework package is there (the bootstrapper succeeded), but the classes
+//   that the runtime's Main and Singleton packages register are not: push
+//   cannot work until the runtime is installed with its installer. isSupported()
+//   is false and createChannel answers "unsupported".
+// - kTransient: anything else, for example 0x8007139F right after the PC
+//   starts. createChannel retries Register().
+enum class PushRegisterFailure { kTransient, kRuntimeMissing };
+PushRegisterFailure ClassifyPushRegisterFailure(HRESULT hr);
+
+// Why push is unsupported for a kRuntimeMissing failure, for example
+// "Windows App Runtime Singleton package missing (0x80040154)".
+std::string PushRuntimeMissingReason(HRESULT hr);
+
 // Returns the string stored under `key`, or nullptr when the key is missing or
 // the value is not a string.
 const std::string* GetString(const flutter::EncodableMap& map, const char* key);
@@ -36,7 +54,8 @@ const std::string* GetString(const flutter::EncodableMap& map, const char* key);
 // with surrounding white space. Returns false for anything else.
 bool ParseGuid(const std::string& text, GUID* guid);
 
-// Escapes the five XML special characters.
+// Escapes the five XML special characters and drops the control characters
+// that XML 1.0 does not allow (below U+0020, except tab, LF and CR).
 std::string XmlEscape(const std::string& text);
 
 // Toast XML for showToast: the "xml" argument as is, or a generic toast built
@@ -110,34 +129,132 @@ bool IsPackagedResult(long result);
 // bootstrapper) or "bootstrapper" (unpackaged, MddBootstrapInitialize2).
 const char* RuntimeModeName(bool packaged);
 
+// ---------------------------------------------------------------------------
+// Classic toasts (Windows.UI.Notifications).
+
+// Command-line argument that the plugin writes into the toast activator's
+// LocalServer32 entry. COM starts the exe with it (and "-Embedding") when the
+// user clicks a toast while the app is closed.
+constexpr wchar_t kToastActivatedArgument[] = L"-WnsToastActivated";
+
 // Whether `command_line` is that of a process that COM started for a toast
-// click: it contains "----AppNotificationActivated:", the argument that the
-// Windows App SDK writes into the toast activator's LocalServer32 entry and
-// looks for in AppNotificationManager (1.8).
+// click. Its arguments (compared without regard to case) include:
+// - kToastActivatedArgument, or
+// - "----AppNotificationActivated:", the argument of the Windows App SDK's
+//   toast activator (plugin 0.3.x and earlier, and MSIX manifests written for
+//   them), or
+// - "-Embedding" or "/Embedding" (added by COM), unless the process was
+//   started by the Windows App SDK push activator
+//   ("----WindowsAppRuntimePushServer:").
 bool IsToastActivationCommandLine(std::wstring_view command_line);
 
-// Whether AppInstance::GetActivatedEventArgs() can be called. In a process
-// started for a toast click it waits for the click on an event that only a
-// successful AppNotificationManager::Register() creates; without one the
-// Windows App SDK (1.8) waits on a null handle and fail-fasts the process
-// (0xC0000409 in Microsoft.WindowsAppRuntime.dll). So: always for any other
-// command line, and for a toast click only when Register() succeeded.
-bool CanReadActivatedEventArgs(bool toast_registered,
-                               std::wstring_view command_line);
+// Whether AppInstance::GetActivatedEventArgs() may be called. In a process
+// started with "----AppNotificationActivated:" the Windows App SDK (1.8) waits
+// there for an AppNotificationManager registration that the plugin no longer
+// makes, and fail-fasts the process (0xC0000409). The plugin reads toast
+// clicks itself, so the call is made only when the process was not started for
+// a toast click.
+bool CanReadActivatedEventArgs(std::wstring_view command_line);
 
-// Whether the process's explicit AppUserModelID (from
-// GetCurrentProcessExplicitAppUserModelID, empty when none is set) is the
-// same as when the plugin registered for toasts. AppUserModelIDs are compared
-// without regard to case.
-//
-// The Windows App SDK (1.8) reads the AppUserModelID once, when the
-// AppNotificationManager is created, and shows every toast under it. A later
-// Register() reads it again. If the app (or another plugin) has called
-// SetCurrentProcessExplicitAppUserModelID in between, Register() writes the
-// name, icon and toast activator under the new ID, while the toasts and their
-// clicks stay with the old one.
-bool IsSameAppUserModelId(std::wstring_view at_registration,
-                          std::wstring_view now);
+// LocalServer32 command of the toast activator: "<exe>" -WnsToastActivated,
+// with the exe path in double quotes.
+std::wstring MakeToastActivatorCommand(std::wstring_view exe_path);
+
+// The key name that the Windows App SDK uses for an unpackaged exe under
+// HKCU\Software\Classes\AppUserModelId: the full exe path in lower case with
+// every backslash replaced by a dot ("c:.apps.my_app.exe"). Its "NotificationGUID"
+// value holds the AppUserModelID that the SDK gives the exe when the process
+// has no explicit one.
+std::wstring ExePathToAppIdKeyName(std::wstring_view exe_path);
+
+// Default toast display name for an exe: the file name up to its first dot,
+// with the first letter in upper case ("my_app.exe" gives "My_app"), as the
+// Windows App SDK names an unpackaged app.
+std::wstring DefaultToastDisplayName(std::wstring_view exe_path);
+
+// Name-based (version 5, SHA-1) UUID of `name` in `name_space`, per RFC 4122
+// section 4.3. `name` is hashed as given (bytes).
+GUID MakeNameBasedUuid(const GUID& name_space, std::string_view name);
+
+// The toast activator CLSID for an AppUserModelID: a version 5 UUID of the
+// AppUserModelID (in upper case, as UTF-8; AppUserModelIDs ignore case) in a
+// fixed namespace of this plugin. The same AppUserModelID always gives the
+// same CLSID; different apps get different ones.
+GUID ToastActivatorClsid(std::wstring_view app_user_model_id);
+
+// "{XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX}", upper case.
+std::wstring GuidToString(const GUID& guid);
+
+// The values the plugin manages under HKCU\Software\Classes, as read from the
+// registry. An absent value is std::nullopt.
+struct ToastRegistryState {
+  // AppUserModelId\<AUMID> values.
+  std::optional<std::wstring> display_name;
+  std::optional<std::wstring> icon_uri;
+  // Whether icon_uri names an existing file.
+  bool icon_exists = false;
+  std::optional<std::wstring> custom_activator;
+  // CLSID\{clsid}\LocalServer32 default value.
+  std::optional<std::wstring> local_server;
+};
+
+// What the plugin wants registered.
+struct ToastRegistryTarget {
+  std::wstring display_name;
+  // Empty: leave IconUri as it is.
+  std::wstring icon_uri;
+  std::wstring custom_activator;  // "{CLSID}"
+  std::wstring local_server;      // MakeToastActivatorCommand()
+  // true for setToastIdentity: replace the name and icon. At start-up (false)
+  // an existing name, and an icon that names an existing file, are kept: they
+  // come from an earlier setToastIdentity, an installer or an earlier plugin
+  // version.
+  bool replace_identity = false;
+};
+
+enum class ToastRegistryValue {
+  kDisplayName,      // AppUserModelId\<AUMID>\DisplayName (REG_EXPAND_SZ)
+  kIconUri,          // AppUserModelId\<AUMID>\IconUri (REG_EXPAND_SZ)
+  kCustomActivator,  // AppUserModelId\<AUMID>\CustomActivator (REG_SZ)
+  kLocalServer,      // CLSID\{clsid}\LocalServer32 default value (REG_SZ)
+};
+
+struct ToastRegistryWrite {
+  ToastRegistryValue value;
+  std::wstring data;
+};
+
+// The registry writes that bring `current` to `target`, only for values that
+// differ. CustomActivator and LocalServer32 are always enforced, so that a
+// CustomActivator left by the Windows App SDK (plugin 0.3.x and earlier)
+// is replaced by the plugin's own activator. Those two compare without regard
+// to case; the name and icon compare exactly.
+std::vector<ToastRegistryWrite> PlanToastRegistryWrites(
+    const ToastRegistryState& current, const ToastRegistryTarget& target);
+
+// The ToastActivatorCLSID attribute of an MSIX manifest (the
+// desktop:ToastNotificationActivation element), braced and in upper case, or
+// an empty string when the manifest has none or it is not a GUID.
+std::wstring FindToastActivatorClsid(std::string_view manifest_xml);
+
+// The user input of a toast click (INotificationActivationCallback::Activate)
+// as key/value pairs. Entries with a null key are skipped; a null value
+// becomes an empty string.
+UserInput UserInputFromActivation(const NOTIFICATION_USER_INPUT_DATA* data,
+                                  unsigned long count);
+
+// Which API shows and removes toasts. Only the classic WinRT API
+// (Windows.UI.Notifications) is implemented; kNone when it cannot be used in
+// this process: no AppUserModelID, or registering it failed.
+enum class ToastBackend { kNone, kClassic };
+const char* ToastBackendName(ToastBackend backend);
+ToastBackend SelectToastBackend(bool has_app_user_model_id,
+                                bool identity_registered);
+
+// How long getInitialActivation() waits, after the plugin loaded in a process
+// started for a toast click, for COM to deliver that click. After that it
+// reports a toast start without arguments.
+constexpr unsigned kToastColdStartTimeoutMs = 10000;
 
 }  // namespace flutter_wns_push
 

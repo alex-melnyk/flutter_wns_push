@@ -162,6 +162,186 @@ class _HomePageState extends State<HomePage> {
     _add('removed all toasts');
   });
 
+  // --- 0.4.0 features -------------------------------------------------------
+
+  // An image shipped as a Flutter asset sits next to the exe.
+  String get _assetIcon => [
+    File(Platform.resolvedExecutable).parent.path,
+    'data',
+    'flutter_assets',
+    'assets',
+    'toast_icon.ico',
+  ].join(Platform.pathSeparator);
+
+  Future<void> _checkToastClicks() => _run('getToastClickSupport', () async {
+    final support = await FlutterWnsPush.getToastClickSupport();
+    _add(
+      'toast clicks: ${support.ready ? 'ready' : 'NOT ready'} '
+      '(${support.code}) ${support.reason}',
+    );
+    final status = await FlutterWnsPush.getStatus();
+    if (status.appUserModelIdChanged) {
+      _add(
+        'AppUserModelID changed: ${status.appUserModelId} -> '
+        '${status.currentAppUserModelId}',
+      );
+    }
+  });
+
+  Future<void> _cleanUp({required bool dryRun}) =>
+      _run('cleanUpToastRegistrations', () async {
+        final list = await FlutterWnsPush.cleanUpToastRegistrations(
+          dryRun: dryRun,
+        );
+        _add(
+          '${dryRun ? 'would remove' : 'removed'} ${list.length} '
+          'registration(s)',
+        );
+        for (final r in list) {
+          _add('  $r');
+        }
+      });
+
+  Future<void> _showRichToast() => _run('showRichToast', () async {
+    await FlutterWnsPush.showRichToast(
+      WnsToast(
+        texts: const ['My App', 'Anna: see you at 5?'],
+        arguments: 'action=open&conversation=42',
+        attribution: 'via My App',
+        appLogo: WnsToastImage(_assetIcon, circle: true),
+        inputs: const [
+          WnsToastTextBox('reply', placeholder: 'Type a reply'),
+          WnsToastSelectionBox(
+            'mood',
+            title: 'Mood',
+            defaultId: 'ok',
+            items: [
+              WnsToastSelection('ok', 'OK'),
+              WnsToastSelection('late', 'Running late'),
+            ],
+          ),
+        ],
+        buttons: const [
+          WnsToastButton(
+            'Send',
+            arguments: 'action=reply&conversation=42',
+            inputId: 'reply',
+          ),
+          WnsToastButton('Open', arguments: 'action=open&conversation=42'),
+        ],
+      ),
+      tag: 'conversation-42',
+      group: 'messages',
+    );
+    _add('rich toast shown: type a reply and press Send');
+  });
+
+  static const _progressTag = 'download';
+  double _progress = 0;
+
+  Future<void> _showProgressToast() =>
+      _run('showRichToast (progress)', () async {
+        _progress = 0;
+        await FlutterWnsPush.showRichToast(
+          const WnsToast(
+            texts: ['Downloading'],
+            progress: WnsToastProgress(
+              status: 'Starting...',
+              value: 0,
+              title: 'file.zip',
+              valueLabel: '0 / 4 MB',
+            ),
+            audio: WnsToastAudio.silent(),
+          ),
+          tag: _progressTag,
+        );
+        _add('progress toast shown (tag $_progressTag)');
+      });
+
+  Future<void> _advanceProgress() => _run('updateToastProgress', () async {
+    _progress = (_progress + 0.25).clamp(0, 1);
+    final done = _progress >= 1;
+    final updated = await FlutterWnsPush.updateToastProgress(
+      tag: _progressTag,
+      progress: WnsToastProgress(
+        status: done ? 'Done' : 'Downloading...',
+        value: _progress,
+        title: 'file.zip',
+        valueLabel: '${(_progress * 4).round()} / 4 MB',
+      ),
+    );
+    _add(
+      updated
+          ? 'progress ${(_progress * 100).round()}%'
+          : 'progress toast is gone (dismissed or removed)',
+    );
+  });
+
+  Future<void> _showReminder() => _run('showRichToast (reminder)', () async {
+    await FlutterWnsPush.showRichToast(
+      const WnsToast(
+        texts: ['Reminder', 'Team meeting in 10 minutes'],
+        arguments: 'action=meeting',
+        scenario: WnsToastScenario.reminder,
+        inputs: [
+          WnsToastSelectionBox(
+            'snoozeTime',
+            defaultId: '5',
+            items: [
+              WnsToastSelection('5', '5 minutes'),
+              WnsToastSelection('15', '15 minutes'),
+            ],
+          ),
+        ],
+        buttons: [
+          WnsToastButton.snooze(selectionId: 'snoozeTime'),
+          WnsToastButton.dismiss(),
+        ],
+        audio: WnsToastAudio('ms-winsoundevent:Notification.Reminder'),
+      ),
+    );
+    _add('reminder toast shown');
+  });
+
+  Future<void> _scheduleToast() => _run('scheduleToast', () async {
+    final at = DateTime.now().add(const Duration(seconds: 10));
+    await FlutterWnsPush.scheduleToast(
+      id: 'demo',
+      deliveryTime: at,
+      toast: const WnsToast(
+        texts: ['Scheduled toast', 'Shown 10 seconds after you asked'],
+        arguments: 'action=scheduled',
+      ),
+      tag: 'scheduled',
+    );
+    _add('toast scheduled for $at (id demo); you can close the app');
+  });
+
+  Future<void> _listScheduled() => _run('getScheduledToasts', () async {
+    final list = await FlutterWnsPush.getScheduledToasts();
+    _add('${list.length} scheduled: $list');
+  });
+
+  Future<void> _cancelScheduled() => _run('cancelScheduledToasts', () async {
+    final count = await FlutterWnsPush.cancelScheduledToasts(id: 'demo');
+    _add('cancelled $count scheduled toast(s)');
+  });
+
+  Future<void> _setBadge() => _run('setBadgeCount', () async {
+    await FlutterWnsPush.setBadgeCount(5);
+    _add('badge set to 5');
+  });
+
+  Future<void> _setBadgeGlyph() => _run('setBadgeGlyph', () async {
+    await FlutterWnsPush.setBadgeGlyph(WnsBadgeGlyph.newMessage);
+    _add('badge set to newMessage');
+  });
+
+  Future<void> _clearBadge() => _run('clearBadge', () async {
+    await FlutterWnsPush.clearBadge();
+    _add('badge cleared');
+  });
+
   @override
   void dispose() {
     for (final s in _subscriptions) {
@@ -184,7 +364,8 @@ class _HomePageState extends State<HomePage> {
             Text(
               'Supported: ${_supported ?? '...'}   '
               'Windows App SDK: ${_status?.windowsAppSdk ?? '...'}   '
-              'Bootstrap: ${_status?.bootstrapResult ?? '...'}',
+              'Bootstrap: ${_status?.bootstrapResult ?? '...'}   '
+              'Toasts: ${_status?.toastBackend ?? '...'}',
             ),
             const SizedBox(height: 12),
             TextField(
@@ -238,6 +419,42 @@ class _HomePageState extends State<HomePage> {
                 ),
               ],
             ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final (key, label, action) in [
+                  ('checkToastClicks', 'Check toast clicks', _checkToastClicks),
+                  (
+                    'cleanUpDryRun',
+                    'Stale registrations (dry run)',
+                    () => _cleanUp(dryRun: true),
+                  ),
+                  (
+                    'cleanUp',
+                    'Remove stale registrations',
+                    () => _cleanUp(dryRun: false),
+                  ),
+                  ('showRichToast', 'Rich toast (reply)', _showRichToast),
+                  ('showProgressToast', 'Progress toast', _showProgressToast),
+                  ('advanceProgress', 'Advance progress', _advanceProgress),
+                  ('showReminder', 'Reminder toast', _showReminder),
+                  ('scheduleToast', 'Schedule toast in 10 s', _scheduleToast),
+                  ('listScheduled', 'List scheduled', _listScheduled),
+                  ('cancelScheduled', 'Cancel scheduled', _cancelScheduled),
+                  ('setBadge', 'Badge 5', _setBadge),
+                  ('setBadgeGlyph', 'Badge glyph', _setBadgeGlyph),
+                  ('clearBadge', 'Clear badge', _clearBadge),
+                ])
+                  OutlinedButton(
+                    key: ValueKey(key),
+                    onPressed: _busy ? null : action,
+                    child: Text(label),
+                  ),
+              ],
+            ),
+
             const SizedBox(height: 12),
             Row(
               children: [

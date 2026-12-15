@@ -102,6 +102,29 @@ void main() {
       () => base.setToastIdentity(displayName: 'a', iconPath: 'b'),
       throwsUnimplementedError,
     );
+    const toast = WnsToast(texts: ['t']);
+    expect(() => base.showRichToast(toast), throwsUnimplementedError);
+    expect(
+      () => base.updateToastProgress(
+        tag: 't',
+        progress: const WnsToastProgress(status: '', value: 0),
+      ),
+      throwsUnimplementedError,
+    );
+    expect(
+      () => base.scheduleToast(id: 'i', deliveryTime: DateTime(2100)),
+      throwsUnimplementedError,
+    );
+    expect(base.cancelScheduledToasts, throwsUnimplementedError);
+    expect(base.getScheduledToasts, throwsUnimplementedError);
+    expect(() => base.setBadgeCount(1), throwsUnimplementedError);
+    expect(
+      () => base.setBadgeGlyph(WnsBadgeGlyph.alert),
+      throwsUnimplementedError,
+    );
+    expect(base.clearBadge, throwsUnimplementedError);
+    expect(base.getToastClickSupport, throwsUnimplementedError);
+    expect(base.cleanUpToastRegistrations, throwsUnimplementedError);
     expect(() => base.onRawMessage, throwsUnimplementedError);
     expect(() => base.onToastActivatedDetails, throwsUnimplementedError);
   });

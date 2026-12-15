@@ -52,7 +52,12 @@ Invoke-WebRequest -Method Post -Uri $channelUri `
 
 ### Toast notification
 
-Shown by Windows. A click comes to `onToastActivated` with the `launch` value.
+Shown by Windows. In an unpackaged app the Windows App SDK shows it under the app's AppUserModelID
+(the same one as local toasts, `getStatus().appUserModelId`), so it carries the name and icon
+the plugin registered. A click reaches the plugin's toast activator: `onToastActivated` with the
+`launch` value while the app runs, or `getInitialActivation()` when the click starts the closed
+app. A toast push needs the Windows App Runtime on the PC, which receives it; showing the same
+toast locally with `showToast` does not.
 
 ```bash
 curl -i -X POST "$CHANNEL_URI" \
