@@ -64,7 +64,10 @@ Object ID on the registration's Overview page gives 403.
 | `setBadgeCount(n)`, `setBadgeGlyph(glyph)`, `clearBadge()` | Taskbar badge. Packaged apps only. See [below](#taskbar-badge). |
 | `getToastClickSupport()` | Whether toast clicks reach the running app, and why not. See [below](#checking-that-toast-clicks-work). |
 | `cleanUpToastRegistrations(dryRun:)` | Lists or removes this exe's leftover toast registrations. See [below](#cleaning-up-stale-toast-registrations). |
-| `getInitialActivation()` | What started the process: `launch`, `push` (with `payload`), `toast` (with `toast`), or `unknown`. After a toast click on a closed app it completes when the click arrives (at most about 10 seconds). |
+| `getInitialActivation()` | What started the process: `launch`, `push` (with `payload`), `toast` (with `toast`), or `unknown`. After a toast click on a closed app it completes when the click arrives (at most about 10 seconds). `toast.background` is `true` when a background button started the app; see [below](#background-buttons). |
+| `showHeldWindow()` | Shows the window that the plugin keeps hidden after a background button started the app, and ends that hold. Returns `false` (no-op) when nothing is held. See [below](#background-buttons). |
+| `getToastSetting()` | Whether Windows shows the app's toasts (`setting`) and whether it shows banners now (`quiet`). Read on each call. See [below](#toast-setting-and-quiet-state). |
+| `backgroundArgumentsPrefix` | The marker (`__wns_background:`) that makes a press in hand-written toast XML a background one. See [below](#background-buttons). |
 | `unregister()` | Closes the current channel (WNS stops accepting pushes for its URI). The app stays registered for push, so `createChannel` works again in the same process. Fails with `unregister_failed` when Windows refuses to close the channel (the message has the HRESULT). |
 
 Errors come back as `PlatformException`. Error events on the streams are delivered as stream
@@ -82,6 +85,15 @@ errors; add `onError` or `handleError` to the listeners so that they do not go u
 | `pushSupported` | The runtime reports that push works in this process. |
 | `pushRegistered` | The plugin registered for push (`Register()` succeeded). |
 | `hasChannel` | `true` while a channel from `createChannel` is open. `unregister()` sets it to `false`. |
+
+These fields are about toasts and the window (0.5.0):
+
+| Field | Meaning |
+|---|---|
+| `toastSetting` | `WnsStatus.toastSetting`: the same value as `getToastSetting().setting`, read when the status is taken. See [Toast setting](#toast-setting-and-quiet-state). |
+| `userNotificationState` | `WnsStatus.userNotificationState`: the same value as `getToastSetting().quiet`. |
+| `windowHeld` | `true` while the plugin keeps the window hidden after a toast cold start (see [Background buttons](#background-buttons)). |
+| `bringToFrontResult` | Also `skipped` after a background press. |
 
 ## Replacing and removing toasts
 
@@ -219,8 +231,10 @@ thread, inside `Activate()` and before the click is passed to Dart:
 
 These waits run on the COM thread, never on the UI thread.
 
-A click that starts the closed app is not touched: the app starts in front, and the runner
-shows the window, as before.
+A click that starts the closed app is not brought forward by the plugin: the app starts in
+front, and the runner shows the window. Since 0.5.0 the plugin holds that show back until the
+click arrives (usually before the first frame), so that a background press can keep the window
+hidden; see [Background buttons](#background-buttons).
 
 This is on by default. Turn it off when the app decides itself what a click shows, for example
 when it opens a separate window or only updates state:
@@ -242,6 +256,7 @@ click as `bringToFrontResult`:
 | `disabled` | Turned off with `setBringToFrontOnToastClick(false)`. |
 | `coldStart` | The click started the app. |
 | `noWindow` | No window (headless engine), or it was closed while the click was handled. |
+| `skipped` | A background press ([below](#background-buttons)): the window was left as it was. |
 
 Each click event carries the same value, so a log line per click shows what happened:
 `WnsToastActivation.bringToFront`, `bringToFrontError` (the HRESULT of a refused
@@ -258,10 +273,10 @@ running app, from the banner and from the Action Center, was refused (`foregroun
 then restored and shown behind the active app, its taskbar button flashes, and the click event
 reports `refused`. The plugin does not work around this with input or topmost tricks.
 
-Toasts written as XML can have buttons with `activationType="background"`. On a desktop app
-they also call the activator, and the plugin cannot tell them apart from a normal click, so
-they bring the window forward too; turn the option off if the app uses them. `WnsToast` has no
-background buttons, and the dismiss and snooze buttons do not call the activator at all.
+A press on a background button (`WnsToastButton.background`, or hand-written XML marked with
+`backgroundArgumentsPrefix`) never brings the window forward, whatever this option says; see
+[Background buttons](#background-buttons). The dismiss and snooze buttons do not call the
+activator at all.
 
 Sources: [App notifications from UWP to WinUI migration](https://learn.microsoft.com/windows/apps/windows-app-sdk/migrate-to-windows-app-sdk/guides/toast-notifications)
 ("You must bring your window to the foreground if desired"; its sample restores the window and
@@ -270,6 +285,162 @@ calls `SetForegroundWindow`), and the toast activators of
 and [Firefox](https://searchfox.org/firefox-main/source/toolkit/mozapps/notificationserver/NotificationCallback.cpp)
 (the notification center grants the activator's process the right to set the foreground
 window).
+
+## Background buttons
+
+A toast button that does its work without UI, such as "Decline" on a call or "Mark as read",
+is a background button:
+
+```dart
+await FlutterWnsPush.showRichToast(
+  WnsToast(
+    texts: ['Incoming call', 'Anna'],
+    buttons: [
+      WnsToastButton('Accept', arguments: 'action=accept&call=7'),
+      WnsToastButton.background('Decline', arguments: 'action=decline&call=7'),
+    ],
+  ),
+  tag: 'call-7',
+);
+```
+
+It reports its `arguments` and the input values like any button, but the window is not brought
+forward, even with `setBringToFrontOnToastClick(true)`.
+
+**How the plugin tells it apart.** On a desktop app, Windows calls the same toast activator
+for `activationType="background"` as for a click, with nothing else to tell them apart. So the
+plugin writes a marker in front of the button's arguments in the toast XML:
+`arguments="__wns_background:action=decline&call=7"`. The activator removes the marker, skips
+the bring-to-front step and reports the press with `WnsToastActivation.background == true` and
+`bringToFront == 'skipped'`. The app never sees the marker. Do not start other arguments with
+`__wns_background:`.
+
+Toast XML that you write yourself (with `showToast(xml:)`, `scheduleToast(xml:)` or a
+`wns/toast` push from your server) can use the same marker, `FlutterWnsPush.backgroundArgumentsPrefix`:
+
+```xml
+<action content="Decline" activationType="background"
+        arguments="__wns_background:action=decline&amp;call=7"/>
+```
+
+Without the marker, such a button is reported as a normal click and brings the window forward.
+
+### The app is running
+
+The press arrives on `onToastActivatedDetails` (and `onToastActivated`) with `background`
+set. The window stays as it was: minimized, hidden in the tray or behind other apps.
+
+```dart
+FlutterWnsPush.onToastActivatedDetails.listen((press) {
+  if (press.background) {
+    declineCall(press.arguments); // no UI
+  } else {
+    openFromToast(press.arguments);
+  }
+});
+```
+
+### The app is closed (cold start)
+
+Windows starts the exe with `-WnsToastActivated -Embedding` for a background button too, as for
+any toast click. The app must handle the press without showing its window, and then exit.
+
+The plugin keeps the window hidden for you:
+
+1. When the process was started for a toast click, the plugin holds the window from the
+   moment it loads: a show of the top-level window (the runner's `Show()` on the first frame)
+   is blocked. It drops `SWP_SHOWWINDOW` from `WM_WINDOWPOSCHANGING` through a top-level
+   window procedure delegate, so the window stays hidden and does not take the focus.
+2. When the click arrives and it is a normal one (or no click comes within 10 seconds), the
+   hold ends and the window is shown as the runner asked. Usually the click arrives before the
+   first frame, so nothing changes for the user.
+3. When it is a background press, the hold stays. `getInitialActivation()` returns
+   `WnsActivationKind.toast` with `toast.background == true` and `bringToFront == 'skipped'`.
+   `getStatus().windowHeld` is `true`.
+
+The pattern for the app: check `getInitialActivation()` **before** `runApp`, handle the press,
+and exit.
+
+```dart
+import 'dart:io';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final start = await FlutterWnsPush.getInitialActivation();
+  final toast = start.toast;
+  if (toast != null && toast.background) {
+    await declineCall(toast.arguments); // network call, local database, ...
+    exit(0);
+  }
+  runApp(const MyApp());
+}
+```
+
+- Do not show the window yourself before this check (for example with a window manager
+  package's `show()` in `main`): while the plugin holds the window that show is blocked, but a
+  show after `runApp` in a background start would show UI the user did not ask for.
+- To show the window after all (for example the background action failed and needs the user),
+  call `FlutterWnsPush.showHeldWindow()`. It ends the hold and shows the window. A later normal
+  toast click in the same process also ends the hold and brings the window forward.
+- If the app neither exits nor calls `showHeldWindow()`, it keeps running without a window
+  (no taskbar button). Raw pushes and later toast presses still arrive.
+- Keep the work short and do not wait for user input: the user is not looking at the app.
+- This needs the runner of current Flutter templates, which creates the window hidden and shows
+  it on the first frame (`SetNextFrameCallback` in `flutter_window.cpp`). A runner that creates
+  the window with `WS_VISIBLE`, or shows it before the plugins are registered, shows it before
+  the plugin can hold it. Such a runner can check the command line itself: the process was
+  started for a toast click when it contains `-WnsToastActivated` (or `-Embedding`), and
+  should then not show the window before Dart calls `showHeldWindow()` or decides otherwise.
+- In a packaged app the activator comes from the manifest; the cold start works the same way.
+
+## Toast setting and quiet state
+
+`getToastSetting()` tells whether the user will see the app's toasts:
+
+```dart
+final toastSetting = await FlutterWnsPush.getToastSetting();
+if (!toastSetting.enabled) {
+  showBanner('Notifications are off for this app in Windows Settings.');
+}
+```
+
+Windows sends no event when these values change, so read them when the app starts and when it
+comes back (for example in `AppLifecycleListener(onResume: ...)`), not in a loop.
+`getStatus()` reports the same values as `toastSetting` and `userNotificationState`.
+
+`setting` (`WnsToastNotificationSetting`) is `ToastNotifier.Setting` for the app's
+AppUserModelID (`Windows.UI.Notifications`):
+
+| Value | Meaning |
+|---|---|
+| `enabled` | Windows shows the app's toasts. Banners may still be held back; see `quiet`. |
+| `disabledForApplication` | The user turned off notifications for this app (Settings > System > Notifications, or "Turn off all notifications" on a toast). Toasts are dropped. |
+| `disabledForUser` | The user turned off notifications for all apps. |
+| `disabledByGroupPolicy` | An administrator turned off notifications by group policy. |
+| `disabledByManifest` | A packaged app's manifest turned off toasts. |
+| `unknown` | The setting could not be read; the reason is in `error` (and `lastError`). |
+
+`quiet` (`WnsQuietState`) is `SHQueryUserNotificationState`, the user's state for the whole
+session, not per app:
+
+| Value | `QUNS_*` | Meaning |
+|---|---|---|
+| `none` | `ACCEPTS_NOTIFICATIONS` | Banners are shown. |
+| `busy` | `BUSY`, `NOT_PRESENT` | A full-screen app or presentation settings (`BUSY`), or the user is away: the PC is locked, the screen saver runs or another user session is active (`NOT_PRESENT`). |
+| `fullScreen` | `RUNNING_D3D_FULL_SCREEN`, `APP` | A full-screen Direct3D game, or a full-screen Store app. |
+| `presentation` | `PRESENTATION_MODE` | Presentation mode is on. |
+| `quietTime` | `QUIET_TIME` | Quiet time. On recent Windows, Focus Assist and Do Not Disturb may report this; older Windows used it for the first hour after the user first signs in. |
+| `unknown` | other | The state could not be read; the reason is in `error`. |
+
+Limits:
+
+- Neither value says whether one given toast was shown. With `enabled` and `none`, Windows can
+  still put a toast into the notification center without a banner, for example when the user
+  turned off banners for the app only, or set the app's priority.
+- How Windows maps Focus Assist / Do Not Disturb to `SHQueryUserNotificationState` is not
+  documented and differs between Windows versions: treat `quiet` as a hint, not a guarantee.
+  A toast with the `urgent` scenario (Windows 11) can still break through Do Not Disturb.
+- `quiet` is about the session: it is the same for every app.
 
 ## Toast name and icon (unpackaged apps)
 
@@ -343,7 +514,7 @@ FlutterWnsPush.onToastActivatedDetails.listen((click) {
 | `attribution` | A small line under the texts. |
 | `appLogo`, `heroImage`, `inlineImages` (at most 3) | `WnsToastImage(source, alt:, circle:)`. `source` is an absolute file path or a `file:///`, `ms-appx:///`, `ms-appdata:///`, `http(s)://` URI. Windows shows web images only for packaged apps with the internet capability: an unpackaged app should use local files, which must still exist when the toast is shown. |
 | `inputs` (at most 5) | `WnsToastTextBox(id, placeholder:, title:, defaultValue:)` and `WnsToastSelectionBox(id, items:, defaultId:, title:)`. `items` is a list of `WnsToastSelection(id, content)`: `id` is what arrives in `userInput`, `content` is the text the user sees. The values arrive in `userInput`, keyed by `id`. |
-| `buttons` (at most 5) | `WnsToastButton(content, arguments:, inputId:, image:)` brings the app to the foreground (starting it if needed) and reports its `arguments` and the input values. `inputId` puts the button next to a text box. `WnsToastButton.dismiss()` and `WnsToastButton.snooze(selectionId:)` are handled by Windows and report nothing. |
+| `buttons` (at most 5) | `WnsToastButton(content, arguments:, inputId:, image:)` brings the app to the foreground (starting it if needed) and reports its `arguments` and the input values. `inputId` puts the button next to a text box. `WnsToastButton.background(content, arguments:, inputId:, image:)` reports the same, but never brings the window forward; a press that starts the closed app keeps the window hidden ([Background buttons](#background-buttons)). `WnsToastButton.dismiss()` and `WnsToastButton.snooze(selectionId:)` are handled by Windows and report nothing. |
 | `progress` | `WnsToastProgress(status:, value:, indeterminate:, title:, valueLabel:)`; needs a `tag`. See below. |
 | `scenario` | `reminder`, `alarm` and `incomingCall` stay on screen until the user acts (Windows applies them only when the toast has a button). `urgent` breaks through Do Not Disturb on Windows 11 (the call fails with `unsupported` on older Windows), if the user allows important notifications for the app. |
 | `audio` | `WnsToastAudio.silent()`, or `WnsToastAudio('ms-winsoundevent:Notification.Reminder', loop: true)`. Windows plays `ms-winsoundevent:` sounds for every app; other sources may be ignored for an unpackaged app. Looping makes the toast long. |

@@ -5,7 +5,30 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_wns_push/flutter_wns_push.dart';
 
-void main() {
+// Where a background press that started the app is logged: the app handles it
+// without a window and exits, so the next normal start shows the lines.
+File get _backgroundLog => File(
+  '${Directory.systemTemp.path}${Platform.pathSeparator}'
+  'flutter_wns_push_example_background.log',
+);
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // A background toast button (here: "Decline") that starts the closed app
+  // must not show UI. The plugin keeps the window hidden until the press is
+  // known, so check it before runApp, handle it and exit.
+  final activation = await FlutterWnsPush.getInitialActivation();
+  final toast = activation.toast;
+  if (toast != null && toast.background) {
+    final time = DateTime.now().toIso8601String().substring(11, 19);
+    await _backgroundLog.writeAsString(
+      '$time  background press started the app: ${toast.arguments} '
+      '${toast.userInput}\n',
+      mode: FileMode.append,
+      flush: true,
+    );
+    exit(0);
+  }
   runApp(const ExampleApp());
 }
 
@@ -47,16 +70,22 @@ class _HomePageState extends State<HomePage> {
   WnsChannel? _channel;
   bool _busy = false;
   bool _bringToFront = true;
+  WnsToastSetting? _toastSetting;
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
+    // Windows sends no event when the user changes the toast setting or
+    // Focus Assist: read it again when the app comes back.
+    _lifecycle = AppLifecycleListener(onResume: _refreshToastSetting);
     _subscriptions
       ..add(FlutterWnsPush.onRawMessage.listen((m) => _add('raw: $m')))
       ..add(
         FlutterWnsPush.onToastActivatedDetails.listen((a) {
           _add(
-            'toast clicked: ${a.arguments} ${a.userInput} '
+            '${a.background ? 'background press' : 'toast clicked'}: '
+            '${a.arguments} ${a.userInput} '
             'front=${a.bringToFront}'
             '${a.bringToFrontError.isEmpty ? '' : ' (${a.bringToFrontError})'}'
             '${a.foregroundApp.isEmpty ? '' : ' was=${a.foregroundApp}'}'
@@ -79,7 +108,58 @@ class _HomePageState extends State<HomePage> {
     _add('isSupported: $supported');
     _add('status: ${status.values}');
     _add('initial activation: $activation');
+    // Background presses handled while the app was closed (see main).
+    final log = _backgroundLog;
+    if (await log.exists()) {
+      for (final line in await log.readAsLines()) {
+        if (line.isNotEmpty) _add('earlier, app closed: $line');
+      }
+      await log.delete();
+    }
+    await _refreshToastSetting();
   }
+
+  Future<void> _refreshToastSetting() async {
+    try {
+      final setting = await FlutterWnsPush.getToastSetting();
+      if (!mounted) return;
+      setState(() => _toastSetting = setting);
+    } on PlatformException catch (e) {
+      _add('getToastSetting failed: ${e.code} ${e.message}');
+    }
+  }
+
+  Future<void> _showToastSetting() => _run('getToastSetting', () async {
+    final setting = await FlutterWnsPush.getToastSetting();
+    setState(() => _toastSetting = setting);
+    _add(
+      'toast setting: ${setting.setting.name}, quiet: ${setting.quiet.name}'
+      '${setting.error.isEmpty ? '' : ' (${setting.error})'}',
+    );
+  });
+
+  // Accept is a normal (foreground) button: it brings the window forward,
+  // or starts the app. Decline is a background button: the window stays
+  // where it is; when the app is closed, main() handles it without a window.
+  Future<void> _showBackgroundButtonToast() =>
+      _run('showRichToast (background button)', () async {
+        final stamp = DateTime.now().millisecondsSinceEpoch;
+        await FlutterWnsPush.showRichToast(
+          WnsToast(
+            texts: const ['Incoming request', 'Accept or decline?'],
+            arguments: 'action=open&request=$stamp',
+            buttons: [
+              WnsToastButton('Accept', arguments: 'action=accept&id=$stamp'),
+              WnsToastButton.background(
+                'Decline',
+                arguments: 'action=decline&id=$stamp',
+              ),
+            ],
+          ),
+          tag: 'request',
+        );
+        _add('background button toast shown (id $stamp)');
+      });
 
   // After each toast click: the status line shows its bring-to-front result.
   Future<void> _refreshStatus() async {
@@ -376,6 +456,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     for (final s in _subscriptions) {
       s.cancel();
     }
@@ -398,7 +479,9 @@ class _HomePageState extends State<HomePage> {
               'Windows App SDK: ${_status?.windowsAppSdk ?? '...'}   '
               'Bootstrap: ${_status?.bootstrapResult ?? '...'}   '
               'Toasts: ${_status?.toastBackend ?? '...'}   '
-              'Last click: ${_status?.bringToFrontResult ?? '...'}',
+              'Last click: ${_status?.bringToFrontResult ?? '...'}   '
+              'Toast setting: ${_toastSetting?.setting.name ?? '...'}'
+              ' / ${_toastSetting?.quiet.name ?? '...'}',
             ),
             const SizedBox(height: 12),
             TextField(
@@ -482,6 +565,12 @@ class _HomePageState extends State<HomePage> {
                   ('showProgressToast', 'Progress toast', _showProgressToast),
                   ('advanceProgress', 'Advance progress', _advanceProgress),
                   ('showReminder', 'Reminder toast', _showReminder),
+                  (
+                    'showBackgroundButtonToast',
+                    'Background button toast',
+                    _showBackgroundButtonToast,
+                  ),
+                  ('toastSetting', 'Toast setting', _showToastSetting),
                   ('scheduleToast', 'Schedule toast in 10 s', _scheduleToast),
                   ('listScheduled', 'List scheduled', _listScheduled),
                   ('cancelScheduled', 'Cancel scheduled', _cancelScheduled),

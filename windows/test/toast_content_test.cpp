@@ -273,6 +273,30 @@ TEST(BuildRichToast, InputsAndButtons) {
                        "activationType=\"system\"/></actions>"));
 }
 
+TEST(BuildRichToast, BackgroundButtonCarriesTheMarker) {
+  const std::string xml = Xml(Toast({
+      {V("inputs"), EncodableValue(EncodableList{EncodableValue(
+                        EncodableMap{{V("type"), V("text")}, {V("id"), V("note")}})})},
+      {V("buttons"),
+       EncodableValue(EncodableList{
+           EncodableValue(EncodableMap{{V("kind"), V("background")},
+                                       {V("content"), V("Decline")},
+                                       {V("arguments"), V("action=decline&id=7")},
+                                       {V("inputId"), V("note")}}),
+           EncodableValue(EncodableMap{{V("kind"), V("background")},
+                                       {V("content"), V("Later")}}),
+       })},
+  }));
+  EXPECT_TRUE(Contains(
+      xml,
+      "<action content=\"Decline\" "
+      "arguments=\"__wns_background:action=decline&amp;id=7\" "
+      "activationType=\"background\" hint-inputId=\"note\"/>"));
+  EXPECT_TRUE(Contains(xml,
+                       "<action content=\"Later\" arguments=\"__wns_background:\" "
+                       "activationType=\"background\"/>"));
+}
+
 TEST(BuildRichToast, RejectsBadInputsAndButtons) {
   auto input = [](const char* type, const char* id) {
     return EncodableValue(EncodableMap{{V("type"), V(type)}, {V("id"), V(id)}});
@@ -306,10 +330,15 @@ TEST(BuildRichToast, RejectsBadInputsAndButtons) {
                           EncodableValue(EncodableList{EncodableValue(EncodableMap{
                               {V("kind"), V("snooze")}, {V("inputId"), V("t")}})})}})),
             "");
+  // Unknown kind; a background button without content.
   EXPECT_NE(Build(Toast({{V("buttons"),
                           EncodableValue(EncodableList{EncodableValue(
-                              EncodableMap{{V("kind"), V("background")},
+                              EncodableMap{{V("kind"), V("protocol")},
                                            {V("content"), V("x")}})})}})),
+            "");
+  EXPECT_NE(Build(Toast({{V("buttons"),
+                          EncodableValue(EncodableList{EncodableValue(
+                              EncodableMap{{V("kind"), V("background")}})})}})),
             "");
   // Too many buttons.
   EncodableList buttons;

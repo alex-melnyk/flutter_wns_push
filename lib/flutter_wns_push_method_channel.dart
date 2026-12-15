@@ -186,6 +186,18 @@ class MethodChannelFlutterWnsPush extends FlutterWnsPushPlatform {
       .invokeMethod<void>('setBringToFrontOnToastClick', {'enabled': enabled});
 
   @override
+  Future<WnsToastSetting> getToastSetting() async {
+    final map = await methodChannel.invokeMapMethod<String, Object?>(
+      'getToastSetting',
+    );
+    return WnsToastSetting.fromMap(map ?? const {});
+  }
+
+  @override
+  Future<bool> showHeldWindow() async =>
+      await methodChannel.invokeMethod<bool>('showHeldWindow') ?? false;
+
+  @override
   Future<WnsToastClickSupport> getToastClickSupport() async {
     final map = await methodChannel.invokeMapMethod<String, Object?>(
       'getToastClickSupport',

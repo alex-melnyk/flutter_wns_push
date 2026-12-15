@@ -245,7 +245,8 @@ std::string BuildButtons(const EncodableList& buttons, const InputIds& ids,
     if (!problem.empty()) return problem;
 
     std::string out = "<action";
-    if (kind == "foreground") {
+    if (kind == "foreground" || kind == "background") {
+      const bool background = kind == "background";
       if (!content || content->empty()) {
         return name + ".content must not be empty";
       }
@@ -254,8 +255,14 @@ std::string BuildButtons(const EncodableList& buttons, const InputIds& ids,
                "' is not the id of a text input";
       }
       out += Attr("content", *content);
-      out += Attr("arguments", arguments ? *arguments : std::string());
-      out += Attr("activationType", "foreground");
+      // A background button's arguments carry the plugin's marker: Windows
+      // calls the toast activator for it as for a click, and the marker is
+      // how the activator tells them apart (it is removed again there).
+      const std::string button_arguments = arguments ? *arguments : std::string();
+      out += Attr("arguments", background ? kBackgroundArgumentsPrefixUtf8 +
+                                                button_arguments
+                                          : button_arguments);
+      out += Attr("activationType", background ? "background" : "foreground");
       if (input_id) out += Attr("hint-inputId", *input_id);
       if (const std::string* image = GetString(*button, "image")) {
         std::string uri;
@@ -278,7 +285,9 @@ std::string BuildButtons(const EncodableList& buttons, const InputIds& ids,
       out += Attr("activationType", "system");
       if (input_id) out += Attr("hint-inputId", *input_id);
     } else {
-      return name + ".kind must be 'foreground', 'dismiss' or 'snooze', got '" +
+      return name +
+             ".kind must be 'foreground', 'background', 'dismiss' or "
+             "'snooze', got '" +
              kind + "'";
     }
     out += "/>";

@@ -92,6 +92,10 @@ abstract class FlutterWnsPushPlatform extends PlatformInterface {
   Future<void> setBringToFrontOnToastClick(bool enabled) =>
       throw UnimplementedError();
 
+  Future<WnsToastSetting> getToastSetting() => throw UnimplementedError();
+
+  Future<bool> showHeldWindow() => throw UnimplementedError();
+
   Future<WnsToastClickSupport> getToastClickSupport() =>
       throw UnimplementedError();
 

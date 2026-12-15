@@ -63,6 +63,9 @@ Details: [Packaging and manifests](doc/packaging.md).
   (no Singleton package).
 - 0.4.0 moved toasts from the Windows App SDK to the classic `Windows.UI.Notifications` API
   with the plugin's own toast activator. See the [changelog](CHANGELOG.md) for what this changes.
+- 0.5.0 (background buttons, the window hold at a toast cold start, `getToastSetting`) is
+  covered by unit tests and builds; check the [changelog](CHANGELOG.md) for what was tested
+  live.
 - Not tested: Windows 10, a PC with no Windows App Runtime at all, the packaged (MSIX) and
   sparse package modes, and elevated processes. The packaged mode follows Microsoft's
   documentation and is packed in CI.
@@ -94,6 +97,16 @@ Details: [Packaging and manifests](doc/packaging.md).
   app; on Windows Server 2025 banner and Action Center clicks were refused); the window is then
   shown behind the active app, its taskbar button flashes and the click event's `bringToFront`
   is `refused`.
+- `WnsToastButton.background(...)`: a toast button that does its work without UI ("Decline",
+  "Mark as read"). A press never brings the window forward; it arrives with
+  `WnsToastActivation.background == true`. When it starts the closed app, the plugin keeps the
+  window hidden, so the app can handle it and exit. See
+  [Background buttons](doc/client.md#background-buttons).
+- `getToastSetting()`: whether Windows shows the app's toasts (`enabled`,
+  `disabledForApplication`, `disabledForUser`, `disabledByGroupPolicy`, `disabledByManifest`)
+  and whether it shows banners now (`none`, `busy`, `fullScreen`, `presentation`,
+  `quietTime`). Read it on start and on resume. See
+  [Toast setting](doc/client.md#toast-setting-and-quiet-state).
 - `showToast(...)`: local toast (title/body or full toast XML), with an optional `tag` and
   `group` to replace or remove it later.
 - `removeToast(tag:, group:)`, `removeToastGroup(group)`, `removeAllToasts()`: remove this
@@ -125,7 +138,7 @@ Details: [Packaging and manifests](doc/packaging.md).
 
    ```yaml
    dependencies:
-     flutter_wns_push: ^0.4.2
+     flutter_wns_push: ^0.5.0
    ```
 
 3. Use it:
@@ -153,6 +166,37 @@ is not a GUID), `unsupported` (push is not available; the message says to restar
 the bootstrap failed at start-up) or `channel_failed` (with the HRESULT in `details['hresult']`).
 More in [Client integration](doc/client.md).
 
+### Background buttons and the cold start
+
+A `WnsToastButton.background` press that starts the closed app must not show UI. Windows
+starts the exe as for any toast click; the plugin keeps the window hidden until the press is
+known, and keeps it hidden for a background press. Check the start-up activation **before**
+`runApp`, handle it, and exit:
+
+```dart
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final start = await FlutterWnsPush.getInitialActivation();
+  if (start.toast?.background == true) {
+    await handleInBackground(start.toast!.arguments); // e.g. decline the call
+    exit(0); // dart:io; or FlutterWnsPush.showHeldWindow() to show the window after all
+  }
+  runApp(const MyApp());
+}
+```
+
+This needs the runner of current Flutter templates (the window is shown on the first frame).
+Details and limits: [Background buttons](doc/client.md#background-buttons).
+
+### Toast setting
+
+`getToastSetting()` returns `setting` (`ToastNotifier.Setting`: `enabled`,
+`disabledForApplication`, `disabledForUser`, `disabledByGroupPolicy`, `disabledByManifest`,
+`unknown`) and `quiet` (`SHQueryUserNotificationState`: `none`, `busy`, `fullScreen`,
+`presentation`, `quietTime`, `unknown`). Windows sends no event when they change: call it on
+start and on resume. `quiet` is a hint: on recent Windows, Focus Assist / Do Not Disturb may
+show as `quietTime`. Details: [Toast setting](doc/client.md#toast-setting-and-quiet-state).
+
 ## Build machine
 
 - Visual Studio 2022 with "Desktop development with C++" and a Windows 10/11 SDK
@@ -175,9 +219,11 @@ flutter run -d windows --dart-define=WNS_REMOTE_ID=<guid>
 The example shows `isSupported` and the bootstrap result, has a field for the remote ID, a
 "Create channel" button (the URI can be copied), a "Show local test toast" button, buttons that
 show a tagged toast, remove it and remove all toasts, buttons for a rich toast with a reply box,
-a progress toast and its updates, a reminder, a toast scheduled in 10 seconds, the badge, the
-toast click check and the stale registration clean-up, and a log of raw messages and toast
-clicks. It also builds as MSIX (packaged mode): see [packaging](doc/packaging.md).
+a progress toast and its updates, a reminder, a toast scheduled in 10 seconds, a "Background
+button toast" (Accept brings the app forward, Decline is a background button: with the app
+closed it is handled without a window and logged on the next start), a "Toast setting" button
+(also read on resume and shown in the status line), the badge, the toast click check and the
+stale registration clean-up, and a log of raw messages and toast clicks. It also builds as MSIX (packaged mode): see [packaging](doc/packaging.md).
 
 ## Testing
 

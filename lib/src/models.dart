@@ -35,6 +35,7 @@ class WnsToastActivation {
     this.foregroundApp = '',
     this.windowBefore = '',
     this.windowAfter = '',
+    this.background = false,
   });
 
   factory WnsToastActivation.fromMap(Map<String, Object?> map) {
@@ -51,8 +52,17 @@ class WnsToastActivation {
       foregroundApp: text('foregroundApp'),
       windowBefore: text('windowBefore'),
       windowAfter: text('windowAfter'),
+      background: map['background'] == true,
     );
   }
+
+  /// `true` for a background activation: a `WnsToastButton.background`
+  /// button, or toast XML whose arguments start with
+  /// `FlutterWnsPush.backgroundArgumentsPrefix`. The window was not brought
+  /// forward ([bringToFront] is `skipped`). In
+  /// `FlutterWnsPush.getInitialActivation()` it means the press started the
+  /// app and the window is kept hidden; see `WnsToastButton.background`.
+  final bool background;
 
   /// The toast's `launch` attribute, or the clicked button's `arguments`.
   final String arguments;
@@ -62,7 +72,8 @@ class WnsToastActivation {
 
   /// What this click did to the app window, as in
   /// [WnsStatus.bringToFrontResult]: `brought`, `refused`, `notShown`,
-  /// `disabled`, `coldStart` or `noWindow`. Empty when not reported.
+  /// `disabled`, `coldStart`, `noWindow` or `skipped` (a [background]
+  /// activation). Empty when not reported.
   final String bringToFront;
 
   /// The error of a refused `SetForegroundWindow` (like `0x80070005`), empty otherwise.
@@ -83,10 +94,17 @@ class WnsToastActivation {
   final String windowAfter;
 
   @override
-  String toString() => bringToFront.isEmpty
-      ? 'WnsToastActivation($arguments, $userInput)'
-      : 'WnsToastActivation($arguments, $userInput, front=$bringToFront'
-            '${bringToFrontError.isEmpty ? '' : ' $bringToFrontError'})';
+  String toString() {
+    final extra = [
+      if (background) 'background',
+      if (bringToFront.isNotEmpty)
+        'front=$bringToFront'
+            '${bringToFrontError.isEmpty ? '' : ' $bringToFrontError'}',
+    ];
+    return extra.isEmpty
+        ? 'WnsToastActivation($arguments, $userInput)'
+        : 'WnsToastActivation($arguments, $userInput, ${extra.join(', ')})';
+  }
 }
 
 /// How the process was started.
@@ -235,19 +253,137 @@ class WnsStatus {
   /// click yet), `brought` (it is the foreground window), `refused` (shown, but
   /// Windows did not let it take the foreground and only flashed the taskbar
   /// button), `notShown` (it did not become visible and restored in time),
-  /// `disabled`, `coldStart` (the click started the app) or `noWindow` (no
-  /// window, or it was closed during the click). Each
+  /// `disabled`, `coldStart` (the click started the app), `noWindow` (no
+  /// window, or it was closed during the click) or `skipped` (a background
+  /// activation, which leaves the window alone). Each
   /// click also reports it in [WnsToastActivation.bringToFront].
   String get bringToFrontResult {
     final value = values['bringToFrontResult'];
     return value is String ? value : 'none';
   }
 
+  /// `true` while the plugin keeps the app window hidden: during a toast
+  /// cold start until the click is known, and after a background one until
+  /// a click brings the window forward or the app calls
+  /// `FlutterWnsPush.showHeldWindow`.
+  bool get windowHeld => values['windowHeld'] == true;
+
+  /// The toast setting read when the status was taken, as
+  /// [WnsToastSetting.setting]; `unknown` when missing.
+  WnsToastNotificationSetting get toastSetting =>
+      WnsToastNotificationSetting.fromName(values['toastSetting']);
+
+  /// The user's notification state read when the status was taken, as
+  /// [WnsToastSetting.quiet]; `unknown` when missing.
+  WnsQuietState get userNotificationState =>
+      WnsQuietState.fromName(values['userNotificationState']);
+
   /// Last native error, empty when none.
   String get lastError => values['lastError'] as String? ?? '';
 
   @override
   String toString() => 'WnsStatus($values)';
+}
+
+/// Whether Windows shows this app's toasts at all
+/// (`ToastNotifier.Setting` for the app's AppUserModelID).
+enum WnsToastNotificationSetting {
+  /// Toasts are shown (banners still depend on [WnsQuietState]).
+  enabled,
+
+  /// The user turned off notifications for this app (Settings > System >
+  /// Notifications, or "Turn off all notifications" on a toast).
+  disabledForApplication,
+
+  /// The user turned off notifications for all apps.
+  disabledForUser,
+
+  /// A group policy turned off notifications.
+  disabledByGroupPolicy,
+
+  /// The app's manifest turned off toasts (packaged apps, `ToastCapable`
+  /// false).
+  disabledByManifest,
+
+  /// The setting could not be read (see [WnsToastSetting.error]), or the
+  /// platform reported a value this version does not know.
+  unknown;
+
+  /// The enum value named [name], or [unknown].
+  static WnsToastNotificationSetting fromName(Object? name) =>
+      values.firstWhere((v) => v.name == name, orElse: () => unknown);
+}
+
+/// Whether the user can be disturbed now (`SHQueryUserNotificationState`).
+/// It says whether Windows shows toast banners now; toasts still go to the
+/// notification center when [WnsToastNotificationSetting.enabled].
+enum WnsQuietState {
+  /// Notifications are accepted (`QUNS_ACCEPTS_NOTIFICATIONS`).
+  none,
+
+  /// The user is away or busy: the PC is locked, the screen saver runs,
+  /// another user session is active (`QUNS_NOT_PRESENT`), or Windows
+  /// reports busy (`QUNS_BUSY`, for example a full-screen app).
+  busy,
+
+  /// A full-screen Direct3D game or a full-screen Store app runs
+  /// (`QUNS_RUNNING_D3D_FULL_SCREEN`, `QUNS_APP`).
+  fullScreen,
+
+  /// Presentation mode is on (`QUNS_PRESENTATION_MODE`).
+  presentation,
+
+  /// Quiet time (`QUNS_QUIET_TIME`). On recent Windows, Focus Assist and Do
+  /// Not Disturb may report this; older Windows used it for the first hour
+  /// after the user first signs in.
+  quietTime,
+
+  /// The state could not be read, or the platform reported a value this
+  /// version does not know.
+  unknown;
+
+  /// The enum value named [name], or [unknown].
+  static WnsQuietState fromName(Object? name) =>
+      values.firstWhere((v) => v.name == name, orElse: () => unknown);
+}
+
+/// The app's toast setting and the user's notification state; see
+/// `FlutterWnsPush.getToastSetting`.
+///
+/// Read it when the app starts and when it resumes: Windows sends no event
+/// when either changes.
+class WnsToastSetting {
+  const WnsToastSetting({
+    required this.setting,
+    required this.quiet,
+    this.error = '',
+  });
+
+  factory WnsToastSetting.fromMap(Map<String, Object?> map) => WnsToastSetting(
+    setting: WnsToastNotificationSetting.fromName(map['setting']),
+    quiet: WnsQuietState.fromName(map['quiet']),
+    error: map['error'] as String? ?? '',
+  );
+
+  /// Whether Windows shows this app's toasts at all.
+  final WnsToastNotificationSetting setting;
+
+  /// Whether Windows shows banners now or only puts toasts in the
+  /// notification center.
+  final WnsQuietState quiet;
+
+  /// Why a value is [WnsToastNotificationSetting.unknown] or
+  /// [WnsQuietState.unknown], empty otherwise.
+  final String error;
+
+  /// `true` when the app's toasts are enabled ([setting] is
+  /// [WnsToastNotificationSetting.enabled]).
+  bool get enabled => setting == WnsToastNotificationSetting.enabled;
+
+  @override
+  String toString() =>
+      'WnsToastSetting(${setting.name}, ${quiet.name}'
+      '${error.isEmpty ? '' : ', $error'})';
 }
 
 /// Raw WNS payloads are bytes; senders in practice use UTF-8 text.

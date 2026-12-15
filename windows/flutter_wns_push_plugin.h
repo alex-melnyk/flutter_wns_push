@@ -45,8 +45,21 @@ class FlutterWnsPushPlugin : public flutter::Plugin {
       const flutter::MethodCall<flutter::EncodableValue>& method_call,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
 
+  // Top-level window procedure delegate. While the window is held (a toast
+  // cold start until the click is known, and after a background one), it
+  // drops SWP_SHOWWINDOW from WM_WINDOWPOSCHANGING so that the runner's
+  // Show() leaves the window hidden. Never handles a message itself.
+  std::optional<LRESULT> OnTopLevelWindowMessage(HWND hwnd, UINT message,
+                                                 WPARAM wparam, LPARAM lparam);
+
  private:
   struct Impl;
+
+  // Ends the window hold and, if a show was blocked during it, shows the
+  // window. Returns whether a hold was in effect. On the platform thread.
+  bool ReleaseWindowHold();
+  // getToastSetting: {"setting", "quiet", "error"}.
+  flutter::EncodableMap ToastSettingMap() const;
 
   void Initialize();
   // Toast identity (AppUserModelID, registry) and the COM toast activator.
