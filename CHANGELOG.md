@@ -8,6 +8,14 @@
   it is minimized or shows it when hidden (for example in the tray), waits up to 300 ms until it
   is shown, and calls `SetForegroundWindow`. A click that starts the closed app is unchanged (the
   runner shows the window).
+* Fix: the bring-to-front result is accurate. `SetForegroundWindow` switches the foreground on
+  the window's own thread, so the plugin now waits up to 100 ms (on the COM thread, never the UI
+  thread) for the window to be in front before it reports `refused`; before, a window that did
+  come to the front could be reported as `refused`. The 300 ms wait for the window to be shown
+  now uses a deadline and no longer runs long (`Sleep` rounds up to the timer tick), and a
+  window closed during the wait is reported as `noWindow`, not `notShown`. Windows can still
+  refuse the foreground (Focus Assist, a full-screen app, recent input in another app, a click
+  from the Action Center); the taskbar button then flashes and the click reports `refused`.
 * **New: `setBringToFrontOnToastClick(bool)`** turns that off (it is on by default), for apps
   that decide themselves what a click shows. Per process, not stored. `getStatus()` reports
   `bringToFrontOnToastClick` and `bringToFrontResult` (`none`, `brought`, `refused`,

@@ -292,6 +292,11 @@ class FlutterWnsPush {
   /// Calling `show()`/`focus()` from Dart after the event is too late: Windows
   /// then only flashes the taskbar button.
   ///
+  /// Windows can still refuse the foreground, for example under Focus
+  /// Assist, with a full-screen app, after recent input in another app, or for
+  /// a click from the Action Center. It then flashes the taskbar button, and
+  /// [WnsToastActivation.bringToFront] of the click reports `refused`.
+  ///
   /// Turn it off when the app decides itself what a click shows, for example
   /// for a toast that should only update state in the background. Toasts
   /// with `activationType="background"` in their XML also call the toast

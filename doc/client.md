@@ -195,7 +195,10 @@ thread, inside `Activate()` and before the click is passed to Dart:
 2. restores it when minimized, or shows it when hidden (for example in the tray), with
    `ShowWindowAsync`, so that the COM thread never waits for a busy UI thread;
 3. waits up to 300 ms until the window is visible and not minimized;
-4. calls `SetForegroundWindow` and checks that the window really is in front.
+4. calls `SetForegroundWindow` and waits up to 100 ms until the window really is in front (the
+   switch is applied on the window's own thread, so it can take a moment).
+
+These waits run on the COM thread, never on the UI thread.
 
 A click that starts the closed app is not touched: the runner shows the window, as before.
 
@@ -218,12 +221,17 @@ click as `bringToFrontResult`:
 | `notShown` | The window did not become visible and restored within 300 ms. |
 | `disabled` | Turned off with `setBringToFrontOnToastClick(false)`. |
 | `coldStart` | The click started the app. |
-| `noWindow` | No window (headless engine). |
+| `noWindow` | No window (headless engine), or it was closed while the click was handled. |
 
 Each click event carries the same value, so a log line per click shows what happened:
 `WnsToastActivation.bringToFront`, `bringToFrontError` (`0x%08X` of a refused
 `SetForegroundWindow`, empty otherwise) and `foregroundApp` (exe name of the app that was in
 front when the click came).
+
+Windows can refuse the foreground, for example under Focus Assist, with a full-screen app, after recent input in another app, or for a click from the Action Center
+(the shell's `ShellExperienceHost.exe` is then the `foregroundApp`). The window is then shown,
+Windows flashes its taskbar button instead, and the click event reports `refused`. The plugin
+does not work around this with input or topmost tricks.
 
 Toasts written as XML can have buttons with `activationType="background"`. On a desktop app
 they also call the activator, and the plugin cannot tell them apart from a normal click, so

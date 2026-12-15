@@ -209,7 +209,8 @@ class WnsStatus {
   /// click yet), `brought` (it is the foreground window), `refused` (shown, but
   /// Windows did not let it take the foreground and only flashed the taskbar
   /// button), `notShown` (it did not become visible and restored in time),
-  /// `disabled`, `coldStart` (the click started the app) or `noWindow`. Each
+  /// `disabled`, `coldStart` (the click started the app) or `noWindow` (no
+  /// window, or it was closed during the click). Each
   /// click also reports it in [WnsToastActivation.bringToFront].
   String get bringToFrontResult {
     final value = values['bringToFrontResult'];

@@ -215,16 +215,47 @@ TEST(BringToFrontResultName, NamesEveryResult) {
 // --- BringToFrontOutcome ---------------------------------------------------
 
 TEST(BringToFrontOutcome, BroughtOnlyWhenShownAndForeground) {
-  EXPECT_EQ(BringToFrontOutcome(true, true), BringToFrontResult::kBrought);
+  EXPECT_EQ(BringToFrontOutcome(true, true, true),
+            BringToFrontResult::kBrought);
 }
 
 TEST(BringToFrontOutcome, ShownButNotForegroundIsRefused) {
-  EXPECT_EQ(BringToFrontOutcome(true, false), BringToFrontResult::kRefused);
+  EXPECT_EQ(BringToFrontOutcome(true, true, false),
+            BringToFrontResult::kRefused);
 }
 
 TEST(BringToFrontOutcome, NotShownWins) {
-  EXPECT_EQ(BringToFrontOutcome(false, false), BringToFrontResult::kNotShown);
-  EXPECT_EQ(BringToFrontOutcome(false, true), BringToFrontResult::kNotShown);
+  EXPECT_EQ(BringToFrontOutcome(true, false, false),
+            BringToFrontResult::kNotShown);
+  EXPECT_EQ(BringToFrontOutcome(true, false, true),
+            BringToFrontResult::kNotShown);
+}
+
+TEST(BringToFrontOutcome, DestroyedWindowIsNoWindow) {
+  EXPECT_EQ(BringToFrontOutcome(false, false, false),
+            BringToFrontResult::kNoWindow);
+  EXPECT_EQ(BringToFrontOutcome(false, true, true),
+            BringToFrontResult::kNoWindow);
+}
+
+// --- WaitSleepMs -----------------------------------------------------------
+
+TEST(WaitSleepMs, SleepsOnePollWhenTimeIsLeft) {
+  EXPECT_EQ(WaitSleepMs(1000, 1300, kWindowShowPollMs), kWindowShowPollMs);
+}
+
+TEST(WaitSleepMs, DoesNotSleepPastTheDeadline) {
+  EXPECT_EQ(WaitSleepMs(1296, 1300, 10u), 4u);
+}
+
+TEST(WaitSleepMs, StopsAtOrAfterTheDeadline) {
+  EXPECT_EQ(WaitSleepMs(1300, 1300, 10u), 0u);
+  EXPECT_EQ(WaitSleepMs(1316, 1300, 10u), 0u);
+}
+
+TEST(WaitSleepMs, WaitsAreBounded) {
+  EXPECT_EQ(kWindowShowWaitMs, 300u);
+  EXPECT_EQ(kForegroundWaitMs, 100u);
 }
 
 // --- ShouldRetryPushRegister -----------------------------------------------

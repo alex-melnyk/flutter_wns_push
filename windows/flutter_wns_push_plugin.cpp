@@ -258,13 +258,31 @@ std::string WindowProcessName(HWND window) {
                                                      : full.substr(slash + 1));
 }
 
+// Calls `done` until it returns true or `wait_ms` has passed, measured with
+// GetTickCount64 (Sleep() rounds up to the timer tick, about 15.6 ms, so
+// counting sleeps would overshoot). Returns the last answer of `done`.
+template <typename Done>
+bool WaitUntil(Done done, unsigned wait_ms) {
+  const uint64_t deadline = ::GetTickCount64() + wait_ms;
+  while (!done()) {
+    const unsigned sleep_ms =
+        WaitSleepMs(::GetTickCount64(), deadline, kWindowShowPollMs);
+    if (sleep_ms == 0) {
+      return done();
+    }
+    ::Sleep(sleep_ms);
+  }
+  return true;
+}
+
 // Brings the app's top-level window forward for a toast click, on the COM
 // thread that runs INotificationActivationCallback::Activate, before the
 // click is posted to the platform thread. The notification platform lets
 // the activated COM server set the foreground window
 // (CoAllowSetForegroundWindow) for this click; the right is the process's,
 // so it is used here, synchronously, while the shell's click is still the
-// latest input.
+// latest input. The waits below block this COM thread only, never the
+// platform (UI) thread.
 BringToFrontReport BringWindowToFront(ToastForeground& state) {
   BringToFrontReport report;
   report.foreground_app = WindowProcessName(::GetForegroundWindow());
@@ -279,30 +297,43 @@ BringToFrontReport BringWindowToFront(ToastForeground& state) {
   if (report.result != BringToFrontResult::kBrought) {
     return report;
   }
+  auto exists = [root]() { return ::IsWindow(root) != FALSE; };
+  auto is_shown = [root]() {
+    return ::IsWindowVisible(root) != FALSE && ::IsIconic(root) == FALSE;
+  };
+  auto is_foreground = [root]() { return ::GetForegroundWindow() == root; };
+  auto outcome = [&]() {
+    const bool alive = exists();
+    return BringToFrontOutcome(alive, alive && is_shown(),
+                               alive && is_foreground());
+  };
   // Show it first: restore it when minimized, show it when hidden (for
   // example in the tray). ShowWindowAsync: the window belongs to the
   // platform thread, and a synchronous ShowWindow from this thread would
   // wait for a busy UI thread. Then wait briefly, still inside Activate(),
-  // until the window is shown.
-  auto is_shown = [root]() {
-    return ::IsWindowVisible(root) != FALSE && ::IsIconic(root) == FALSE;
-  };
+  // until the window is shown (or destroyed).
   const int show = WindowShowCommand(::IsIconic(root) != FALSE,
                                      ::IsWindowVisible(root) != FALSE);
   if (show >= 0) {
     ::ShowWindowAsync(root, show);
-    for (unsigned waited = 0; !is_shown() && waited < kWindowShowWaitMs;
-         waited += kWindowShowPollMs) {
-      ::Sleep(kWindowShowPollMs);
-    }
+    WaitUntil([&]() { return !exists() || is_shown(); }, kWindowShowWaitMs);
+  }
+  if (!exists()) {
+    report.result = BringToFrontResult::kNoWindow;
+    return report;
   }
   ::SetLastError(ERROR_SUCCESS);
   if (!::SetForegroundWindow(root)) {
     report.error = ::GetLastError();
+  } else {
+    // The switch is applied on the window's own thread, so the foreground
+    // window read at once can still be the old one: wait briefly for it.
+    WaitUntil([&]() { return !exists() || is_foreground(); },
+              kForegroundWaitMs);
   }
   // The real outcome: SetForegroundWindow can answer TRUE and still leave
   // another window in front.
-  report.result = BringToFrontOutcome(is_shown(), ::GetForegroundWindow() == root);
+  report.result = outcome();
   return report;
 }
 
