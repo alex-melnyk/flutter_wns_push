@@ -1,3 +1,12 @@
+## 0.4.2
+
+* Docs only; no code change. The docs now match 0.4.1:
+  * The basic flow listens to toast clicks and reads `getInitialActivation()` whether or not push is supported. Only `createChannel` and `onRawMessage` need the runtime.
+  * The error codes are documented: `bad_args` (the remote ID is not a GUID), `unsupported`, `channel_failed`, `toast_failed`, `badge_failed`, `unregister_failed` and `cleanup_failed`.
+  * The docs say which setups were tested live (Windows 11 and Windows Server 2025) and which were not (Windows 10, a PC with no runtime, packaged and sparse modes, elevated processes).
+  * The troubleshooting page adds banners over Remote Desktop, scheduled toasts, and `refused` on Windows Server 2025.
+  * New "Status fields" section, plus dartdoc for the status and registration members.
+
 ## 0.4.1
 
 * **Fix: a toast click in the running app brings its window to the front.** Before, the window
