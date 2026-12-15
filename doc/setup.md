@@ -7,7 +7,7 @@ Entra app registration and the remote ID.
 
 | | |
 |---|---|
-| Windows | Windows 10 1809 or later, or Windows 11. x64 and ARM64 |
+| Windows | Windows 10 1809 or later, or Windows 11. x64 and ARM64. Tested live on Windows 11 and Windows Server 2025; Windows 10 was not tested |
 | Windows App SDK | 1.8 (the plugin builds against NuGet `Microsoft.WindowsAppSDK.Foundation` 1.8) |
 | Runtime on the user's PC | Windows App Runtime 1.8 for push. Toasts need none |
 | Build machine | Visual Studio 2022 with "Desktop development with C++" and a Windows 10/11 SDK (10.0.19041 or later) |
@@ -52,9 +52,13 @@ The bootstrapper accepts any installed 1.8.x runtime. The runtime is shared betw
   in your MSI or setup bundle. It is safe to run when the runtime is already installed.
 - The build copies `Microsoft.WindowsAppRuntime.Bootstrap.dll` next to the app's exe. Ship that
   DLL in the same folder as the exe. Without it the app cannot find the runtime.
-- If the runtime is missing, the app still starts and toasts work. `isSupported()` returns
+- If the runtime is missing, the app still starts and toasts work (tested on Windows 11 and
+  Windows Server 2025; a PC with no runtime at all was not tested). `isSupported()` returns
   `false` and `getStatus().bootstrapResult` holds the HRESULT (see
   [troubleshooting](troubleshooting.md)).
+- If you install the runtime while the app runs, push works without a restart (0.4.1 and later):
+  the next `isSupported()` or `createChannel` registers again. The exception is a bootstrap
+  that failed at start-up (`getStatus().bootstrapped` is `false`): then restart the app.
 
 ### Unpackaged and packaged apps
 
@@ -73,7 +77,7 @@ The plugin works in both and detects the mode at startup. Details and manifests:
 Other requirements:
 
 - Do not run the app elevated: Windows App SDK push does not support elevated processes, and
-  COM may not deliver toast clicks across integrity levels (not tested).
+  toast clicks are expected not to work for an elevated process (not tested).
 - The runner must call `CoInitializeEx(COINIT_APARTMENTTHREADED)` (the Flutter template does).
 - If your app already calls `MddBootstrapInitialize2` for 1.8 itself, that is fine.
 

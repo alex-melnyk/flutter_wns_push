@@ -86,9 +86,13 @@ $env:WNS_CLIENT_SECRET = '<client secret value>'
 .\tool\send-wns.ps1 -TenantId <tenant-id> -ClientId <client-id> `
     -ChannelUri '<channel uri>' -Type raw -Message '{"hello":"world"}'
 .\tool\send-wns.ps1 -TenantId <tenant-id> -ClientId <client-id> `
-    -ChannelUri '<channel uri>' -Type toast -Message 'Hello from WNS'
+    -ChannelUri '<channel uri>' -Type toast -Message 'Hello from WNS' `
+    -ToastArguments 'conversation=42'
 Remove-Item Env:WNS_CLIENT_SECRET
 ```
+
+`-ToastArguments` sets the toast's `launch` value. The app gets it in `onToastActivated` when the
+user clicks the toast.
 
 ## 3. Handle the response
 

@@ -3,6 +3,9 @@
 The plugin checks at startup whether the process has package identity
 (`GetCurrentPackageFullName`), and picks the mode. `getStatus()` shows `packaged`,
 `packageFamilyName` and `runtimeMode` (`packaged` or `bootstrapper`).
+Tested live: unpackaged apps on Windows 11 and Windows Server 2025. Not tested: the packaged
+(MSIX) and sparse package modes (the manifests below follow Microsoft's documentation), Windows
+10, and elevated processes.
 
 | | Unpackaged | Packaged (MSIX) | Sparse package |
 |---|---|---|---|
@@ -50,7 +53,8 @@ The class id is the **remote ID** you pass to `createChannel` (an Entra app GUID
   <com:ComServer>
     <com:ExeServer Executable="MyApp.exe" Arguments="----WindowsAppRuntimePushServer:"
                    DisplayName="Push activator">
-      <com:Class Id="<remote id GUID>" DisplayName="Push activator" />
+      <!-- Replace the GUID with your remote ID (the Entra app's Application (client) ID). -->
+      <com:Class Id="00000000-0000-0000-0000-000000000000" DisplayName="Push activator" />
     </com:ExeServer>
   </com:ComServer>
 </com:Extension>
@@ -67,22 +71,23 @@ works as the CLSID; `getStatus().toastActivatorClsid` shows the one found.
 
 ```xml
 <desktop:Extension Category="windows.toastNotificationActivation">
-  <desktop:ToastNotificationActivation ToastActivatorCLSID="<toast clsid GUID>" />
+  <!-- Replace the GUID with your own fixed GUID; use the same one in both places. -->
+  <desktop:ToastNotificationActivation ToastActivatorCLSID="11111111-1111-1111-1111-111111111111" />
 </desktop:Extension>
 <com:Extension Category="windows.comServer">
   <com:ComServer>
     <com:ExeServer Executable="MyApp.exe" Arguments="-WnsToastActivated"
                    DisplayName="Toast activator">
-      <com:Class Id="<toast clsid GUID>" DisplayName="Toast activator" />
+      <com:Class Id="11111111-1111-1111-1111-111111111111" DisplayName="Toast activator" />
     </com:ExeServer>
   </com:ComServer>
 </com:Extension>
 ```
 
 Declare the namespaces `com` and `desktop` on `<Package>` and add them to `IgnorableNamespaces`;
-also the `runFullTrust` capability for a full-trust desktop app. The `msix` pub package cannot
-declare the framework dependency or the COM servers, so write the manifest by hand (or merge
-these entries into the one the tool produces).
+also the `runFullTrust` capability for a full-trust desktop app. If you use a tool that
+generates the manifest (for example the `msix` pub package), check that the result has these
+entries, and add them if not.
 
 ### 4. Package Family Name
 
