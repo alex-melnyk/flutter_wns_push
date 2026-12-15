@@ -172,6 +172,22 @@ class WnsStatus {
   /// for a packaged app or when none is registered.
   String get toastIconUri => values['toastIconUri'] as String? ?? '';
 
+  /// Whether a toast click brings the app window to the front; see
+  /// `FlutterWnsPush.setBringToFrontOnToastClick`. `true` by default.
+  bool get bringToFrontOnToastClick {
+    final value = values['bringToFrontOnToastClick'];
+    return value is bool ? value : true;
+  }
+
+  /// What happened to the app window on the latest toast click: `none` (no
+  /// click yet), `brought`, `refused` (`SetForegroundWindow` failed; Windows
+  /// only flashed the taskbar button), `disabled`, `coldStart` (the click
+  /// started the app) or `noWindow`.
+  String get bringToFrontResult {
+    final value = values['bringToFrontResult'];
+    return value is String ? value : 'none';
+  }
+
   /// Last native error, empty when none.
   String get lastError => values['lastError'] as String? ?? '';
 

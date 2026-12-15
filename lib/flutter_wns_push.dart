@@ -275,6 +275,26 @@ class FlutterWnsPush {
   /// Raw (`wns/raw`) payloads received while the app runs, decoded as UTF-8.
   static Stream<String> get onRawMessage => _platform.onRawMessage;
 
+  /// Whether a toast click brings the app window to the front (on by
+  /// default). Applies to clicks in a running app; a click that starts the
+  /// closed app is left to the runner, as before.
+  ///
+  /// Windows lets the app take the foreground only during the click itself,
+  /// so the plugin restores the window (when minimized or hidden) and calls
+  /// `SetForegroundWindow` before the click reaches [onToastActivated].
+  /// Calling `show()`/`focus()` from Dart after the event is too late: Windows
+  /// then only flashes the taskbar button.
+  ///
+  /// Turn it off when the app decides itself what a click shows, for example
+  /// for a toast that should only update state in the background. Toasts
+  /// with `activationType="background"` in their XML also call the toast
+  /// activator and cannot be told apart from a normal click; the typed
+  /// [WnsToast] has no such buttons. The value is per process and is not
+  /// stored: set it on every start. See [WnsStatus.bringToFrontOnToastClick]
+  /// and [WnsStatus.bringToFrontResult].
+  static Future<void> setBringToFrontOnToastClick(bool enabled) =>
+      _platform.setBringToFrontOnToastClick(enabled);
+
   /// Toast click arguments, while the app runs. The click arrives through the
   /// plugin's COM toast activator, for local toasts and for toasts sent by
   /// a `wns/toast` push. A click that starts a closed app is reported by

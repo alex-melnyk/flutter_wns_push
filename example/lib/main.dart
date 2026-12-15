@@ -41,6 +41,7 @@ class _HomePageState extends State<HomePage> {
   WnsStatus? _status;
   WnsChannel? _channel;
   bool _busy = false;
+  bool _bringToFront = true;
 
   @override
   void initState() {
@@ -124,6 +125,14 @@ class _HomePageState extends State<HomePage> {
           : 'toast identity unchanged: packaged app, see the manifest',
     );
   });
+
+  // On by default: a toast click brings this window to the front.
+  Future<void> _setBringToFront(bool enabled) =>
+      _run('setBringToFrontOnToastClick', () async {
+        await FlutterWnsPush.setBringToFrontOnToastClick(enabled);
+        setState(() => _bringToFront = enabled);
+        _add('bring to front on toast click: $enabled');
+      });
 
   Future<void> _showToast() => _run('showToast', () async {
     final stamp = DateTime.now().millisecondsSinceEpoch;
@@ -416,6 +425,12 @@ class _HomePageState extends State<HomePage> {
                   key: const ValueKey('setToastIdentity'),
                   onPressed: _busy ? null : _setToastIdentity,
                   child: const Text('Set toast name and icon'),
+                ),
+                FilterChip(
+                  key: const ValueKey('bringToFront'),
+                  label: const Text('Bring to front on toast click'),
+                  selected: _bringToFront,
+                  onSelected: _busy ? null : _setBringToFront,
                 ),
               ],
             ),

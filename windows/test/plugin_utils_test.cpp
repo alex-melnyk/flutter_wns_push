@@ -158,6 +158,73 @@ TEST(PushRuntimeMissingReason, NamesTheSingletonAndTheHresult) {
             "Windows App Runtime Singleton package missing (0x80040154)");
 }
 
+// --- ChannelFailureCode ----------------------------------------------------
+
+TEST(ChannelFailureCode, ClassNotRegisteredIsUnsupported) {
+  EXPECT_STREQ(ChannelFailureCode(REGDB_E_CLASSNOTREG), "unsupported");
+  EXPECT_STREQ(ChannelFailureCode(static_cast<HRESULT>(0x80040154)),
+               "unsupported");
+}
+
+TEST(ChannelFailureCode, OtherErrorsAreChannelFailed) {
+  EXPECT_STREQ(ChannelFailureCode(static_cast<HRESULT>(0x880403E8)),
+               "channel_failed");
+  EXPECT_STREQ(ChannelFailureCode(E_FAIL), "channel_failed");
+  EXPECT_STREQ(ChannelFailureCode(S_OK), "channel_failed");
+}
+
+// --- DecideBringToFront ----------------------------------------------------
+
+TEST(DecideBringToFront, BringsAWarmClickForward) {
+  EXPECT_EQ(DecideBringToFront(true, false, true), BringToFrontResult::kBrought);
+}
+
+TEST(DecideBringToFront, OptOutWins) {
+  EXPECT_EQ(DecideBringToFront(false, false, true),
+            BringToFrontResult::kDisabled);
+  EXPECT_EQ(DecideBringToFront(false, true, false),
+            BringToFrontResult::kDisabled);
+}
+
+TEST(DecideBringToFront, ColdStartClickIsLeftToTheRunner) {
+  EXPECT_EQ(DecideBringToFront(true, true, true),
+            BringToFrontResult::kColdStart);
+  EXPECT_EQ(DecideBringToFront(true, true, false),
+            BringToFrontResult::kColdStart);
+}
+
+TEST(DecideBringToFront, NoWindow) {
+  EXPECT_EQ(DecideBringToFront(true, false, false),
+            BringToFrontResult::kNoWindow);
+}
+
+TEST(BringToFrontResultName, NamesEveryResult) {
+  EXPECT_STREQ(BringToFrontResultName(BringToFrontResult::kNone), "none");
+  EXPECT_STREQ(BringToFrontResultName(BringToFrontResult::kBrought), "brought");
+  EXPECT_STREQ(BringToFrontResultName(BringToFrontResult::kRefused), "refused");
+  EXPECT_STREQ(BringToFrontResultName(BringToFrontResult::kDisabled),
+               "disabled");
+  EXPECT_STREQ(BringToFrontResultName(BringToFrontResult::kColdStart),
+               "coldStart");
+  EXPECT_STREQ(BringToFrontResultName(BringToFrontResult::kNoWindow),
+               "noWindow");
+}
+
+// --- WindowShowCommand -----------------------------------------------------
+
+TEST(WindowShowCommand, RestoresAMinimizedWindow) {
+  EXPECT_EQ(WindowShowCommand(true, true), SW_RESTORE);
+  EXPECT_EQ(WindowShowCommand(true, false), SW_RESTORE);
+}
+
+TEST(WindowShowCommand, ShowsAHiddenWindow) {
+  EXPECT_EQ(WindowShowCommand(false, false), SW_SHOW);
+}
+
+TEST(WindowShowCommand, LeavesAShownWindowAsItIs) {
+  EXPECT_EQ(WindowShowCommand(false, true), -1);
+}
+
 // --- IsAlreadyRegisteredResult ---------------------------------------------
 
 TEST(IsAlreadyRegisteredResult, AcceptsErrorAlreadyRegistered) {

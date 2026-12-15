@@ -1,3 +1,31 @@
+## 0.4.1
+
+* **Fix: a toast click in the running app brings its window to the front.** Before, the window
+  stayed behind other apps (or minimized) and Windows only flashed its taskbar button: Windows
+  lets the clicked app take the foreground only during the toast activator's `Activate()` call,
+  and `show()`/`focus()` from Dart after `onToastActivated` comes too late. The plugin now
+  restores the app's top-level window when it is minimized (shows it when hidden) and calls
+  `SetForegroundWindow` inside `Activate()`, before the click is passed to Dart. A click that
+  starts the closed app is unchanged (the runner shows the window).
+* **New: `setBringToFrontOnToastClick(bool)`** turns that off (it is on by default), for apps
+  that decide themselves what a click shows. Per process, not stored. `getStatus()` reports
+  `bringToFrontOnToastClick` and `bringToFrontResult` (`none`, `brought`, `refused`, `disabled`,
+  `coldStart`, `noWindow`). When `SetForegroundWindow` is refused, `lastError` says so (once,
+  until a later click succeeds). Toasts with `activationType="background"` in hand-written XML
+  also reach the activator and cannot be told apart from a normal click; `WnsToast` has no such
+  buttons, and dismiss and snooze do not call the activator.
+* Fix: when the channel request itself (the `CreateChannelAsync` result) fails with
+  `0x80040154`, `createChannel` now fails with `unsupported` and "Windows App Runtime Singleton
+  package missing (0x80040154)", as for a failed `Register()`, and `isSupported()` is `false`
+  from then on, until a channel request succeeds. Other channel errors are still
+  `channel_failed` and are now also kept in `lastError`.
+* Fix: after the Windows App Runtime is installed while the app runs, push works without a
+  restart. `createChannel` used to answer `unsupported` at once once `Register()` had failed
+  with `0x80040154`; now it calls `Register()` again, and so does `isSupported()`. When it
+  succeeds, `pushRegistered` is `true`, `pushUnsupportedReason` is empty and `isSupported()` is
+  `true`. When the bootstrapper itself failed at start-up (no runtime at all), the app still has
+  to be restarted after installing the runtime; the `unsupported` message says so.
+
 ## 0.4.0
 
 Toasts now work on any Windows 10/11 PC, even when the Windows App Runtime is not installed.

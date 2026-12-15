@@ -14,10 +14,6 @@
 #include "main_thread_dispatcher.h"
 #include "plugin_utils.h"
 
-namespace winrt {
-struct hresult_error;
-}
-
 namespace flutter_wns_push {
 
 // Forwards events of one kind to a Dart EventChannel. Events that arrive
@@ -62,14 +58,22 @@ class FlutterWnsPushPlugin : public flutter::Plugin {
   // A toast click, on the platform thread.
   void OnToastActivated(const std::wstring& arguments,
                         const UserInput& user_input);
+  // Puts a refused SetForegroundWindow of a toast click into lastError, once
+  // until a later click succeeds. On the platform thread.
+  void NoteBringToFront(BringToFrontResult outcome);
   // Sets the initial activation and answers waiting getInitialActivation
   // calls. Only the first call has an effect.
   void ResolveInitialActivation(flutter::EncodableMap activation);
-  // Replies "unsupported" and returns false when no toast backend is usable.
   // Records a failed push Register() or channel request. Returns true (and
   // makes push unsupported) when the runtime's packages are missing.
-  bool NotePushRegisterFailure(const std::string& where,
-                               const winrt::hresult_error& error);
+  bool NotePushRegisterFailure(const std::string& where, HRESULT hr,
+                               const std::string& error_text);
+  // Attaches PushReceived (once) and calls Register() when push is not
+  // registered yet, for example after the Windows App Runtime was installed
+  // while the app ran. A success clears the "unsupported" state. Throws
+  // winrt::hresult_error on failure. Needs a bootstrapped runtime.
+  void EnsurePushRegistered();
+  // Replies "unsupported" and returns false when no toast backend is usable.
   bool ToastsAvailable(
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>& result);
   void CreateChannel(

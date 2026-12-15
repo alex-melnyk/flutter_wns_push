@@ -20,6 +20,7 @@
 #include <flutter/event_stream_handler_functions.h>
 #include <flutter/standard_method_codec.h>
 
+#include <atomic>
 #include <chrono>
 #include <functional>
 #include <memory>
@@ -204,6 +205,52 @@ EncodableValue HResultDetails(HRESULT hr) {
   });
 }
 
+// What the toast activator reads on its COM thread to bring the app window
+// forward. Shared with the activator's callback, so it outlives the plugin
+// while a click is being handled.
+struct ToastForeground {
+  // setBringToFrontOnToastClick; on by default.
+  std::atomic<bool> enabled{true};
+  // The process was started for a toast click that has not been resolved
+  // yet: that click is left to the runner, which shows the window itself.
+  std::atomic<bool> cold_start_pending{false};
+  // The Flutter view's window. Its top-level window is looked up on each
+  // click: when the plugin registers, the runner has not yet put the view
+  // into its frame window.
+  std::atomic<HWND> view{nullptr};
+  std::atomic<BringToFrontResult> last_result{BringToFrontResult::kNone};
+};
+
+// Brings the app's top-level window forward for a toast click, on the COM
+// thread that runs INotificationActivationCallback::Activate. Windows lets
+// the activated process take the foreground only during (and just after)
+// that call, so it is done here, before the click is posted to the platform
+// thread; show()/focus() from Dart after onToastActivated is too late and
+// only flashes the taskbar button.
+BringToFrontResult BringWindowToFront(ToastForeground& state) {
+  const HWND view = state.view.load();
+  HWND root = (view && ::IsWindow(view)) ? ::GetAncestor(view, GA_ROOT) : nullptr;
+  if (root && !::IsWindow(root)) {
+    root = nullptr;
+  }
+  const BringToFrontResult decision =
+      DecideBringToFront(state.enabled.load(), state.cold_start_pending.load(),
+                         root != nullptr);
+  if (decision != BringToFrontResult::kBrought) {
+    return decision;
+  }
+  // ShowWindowAsync: the window belongs to the platform thread, and a
+  // synchronous ShowWindow from this thread would wait for it. Restoring a
+  // minimized window activates it; the foreground right is taken below.
+  const int show =
+      WindowShowCommand(::IsIconic(root) != FALSE, ::IsWindowVisible(root) != FALSE);
+  if (show >= 0) {
+    ::ShowWindowAsync(root, show);
+  }
+  return ::SetForegroundWindow(root) ? BringToFrontResult::kBrought
+                                     : BringToFrontResult::kRefused;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -269,6 +316,13 @@ struct FlutterWnsPushPlugin::Impl {
   std::string toast_setup_error;
   // Sequence number of the progress data of toasts (NotificationData).
   uint32_t progress_sequence = 1;
+  // Bringing the window forward on a toast click (read on the COM thread).
+  std::shared_ptr<ToastForeground> foreground =
+      std::make_shared<ToastForeground>();
+  // A refused SetForegroundWindow was put in last_error; set again only
+  // after a click that did bring the window forward, so that repeated
+  // refusals do not keep overwriting other errors.
+  bool foreground_refusal_recorded = false;
 
   // --- What started the process ---
   EncodableMap initial_activation;
@@ -325,6 +379,12 @@ void FlutterWnsPushPlugin::RegisterWithRegistrar(
   plugin->toast_channel_ =
       make_events(kToastEventChannel, &plugin_ptr->toast_events_);
 
+  // The window that a toast click brings forward. No view in a headless
+  // engine: clicks are then still reported, without the window part.
+  if (flutter::FlutterView* view = registrar->GetView()) {
+    plugin->impl_->foreground->view.store(view->GetNativeWindow());
+  }
+
   registrar->AddPlugin(std::move(plugin));
 }
 
@@ -379,6 +439,7 @@ void FlutterWnsPushPlugin::Initialize() {
   //    possible, because in a process that COM started for a toast click,
   //    COM waits for it to deliver the click.
   s.toast_cold_start = IsToastActivationCommandLine(::GetCommandLineW());
+  s.foreground->cold_start_pending.store(s.toast_cold_start);
   InitializeToasts();
 
   // 2. What started the process. A toast click arrives through the activator
@@ -472,13 +533,19 @@ void FlutterWnsPushPlugin::InitializeToasts() {
   if (!s.toast_activator_clsid.empty() &&
       ParseGuid(WideToUtf8(s.toast_activator_clsid), &clsid)) {
     std::weak_ptr<MainThreadDispatcher> weak_dispatcher = dispatcher_;
+    std::shared_ptr<ToastForeground> foreground = s.foreground;
     const HRESULT hr = s.toast_activator.Register(
-        clsid, [this, weak_dispatcher](std::wstring arguments,
-                                       UserInput user_input) {
-          // A COM thread: hand the click to the platform thread.
+        clsid, [this, weak_dispatcher, foreground](std::wstring arguments,
+                                                   UserInput user_input) {
+          // A COM thread, inside Activate(): bring the window forward now,
+          // while Windows allows it, then hand the click to the platform
+          // thread.
+          const BringToFrontResult outcome = BringWindowToFront(*foreground);
+          foreground->last_result.store(outcome);
           if (auto dispatcher = weak_dispatcher.lock()) {
-            dispatcher->Post([this, arguments = std::move(arguments),
+            dispatcher->Post([this, outcome, arguments = std::move(arguments),
                               user_input = std::move(user_input)]() {
+              NoteBringToFront(outcome);
               OnToastActivated(arguments, user_input);
             });
           }
@@ -508,11 +575,27 @@ void FlutterWnsPushPlugin::OnToastActivated(const std::wstring& arguments,
   toast_events_.Send(EncodableValue(MakeToastActivation(arguments, user_input)));
 }
 
+void FlutterWnsPushPlugin::NoteBringToFront(BringToFrontResult outcome) {
+  Impl& s = *impl_;
+  if (outcome == BringToFrontResult::kBrought) {
+    s.foreground_refusal_recorded = false;
+  } else if (outcome == BringToFrontResult::kRefused &&
+             !s.foreground_refusal_recorded) {
+    s.foreground_refusal_recorded = true;
+    s.RecordError("toast click",
+                  "SetForegroundWindow returned FALSE: Windows did not let "
+                  "the app take the foreground, and may only flash its "
+                  "taskbar button");
+  }
+}
+
 void FlutterWnsPushPlugin::ResolveInitialActivation(EncodableMap activation) {
   Impl& s = *impl_;
   if (s.initial_activation_ready) {
     return;
   }
+  // Later clicks bring the window forward.
+  s.foreground->cold_start_pending.store(false);
   s.initial_activation = std::move(activation);
   s.initial_activation_ready = true;
   auto pending = std::move(s.pending_initial_results);
@@ -560,43 +643,59 @@ void FlutterWnsPushPlugin::InitializePush() {
   // PushReceived must be attached before Register(). AppNotificationManager
   // is not used: its Register() would replace the toast activator
   // (CustomActivator) with the Windows App SDK's own.
-  std::weak_ptr<MainThreadDispatcher> weak_dispatcher = dispatcher_;
   try {
     s.push_supported = push::PushNotificationManager::IsSupported();
     if (s.push_supported) {
-      s.push_token = push::PushNotificationManager::Default().PushReceived(
-          [this, weak_dispatcher](
-              const auto&, const push::PushNotificationReceivedEventArgs& args) {
-            EncodableValue payload = PayloadToValue(args.Payload());
-            if (auto dispatcher = weak_dispatcher.lock()) {
-              dispatcher->Post([this, payload = std::move(payload)]() mutable {
-                raw_events_.Send(std::move(payload));
-              });
-            }
-          });
-      RegisterPush();
-      s.push_registered = true;
+      EnsurePushRegistered();
     } else {
       s.RecordError("PushNotificationManager.IsSupported",
                     "push notifications are not supported in this process");
     }
   } catch (const winrt::hresult_error& e) {
-    NotePushRegisterFailure("PushNotificationManager.Register", e);
+    NotePushRegisterFailure("PushNotificationManager.Register", e.code(),
+                            ErrorText(e));
   }
 }
 
-bool FlutterWnsPushPlugin::NotePushRegisterFailure(
-    const std::string& where, const winrt::hresult_error& error) {
+void FlutterWnsPushPlugin::EnsurePushRegistered() {
   Impl& s = *impl_;
-  if (ClassifyPushRegisterFailure(error.code()) ==
-      PushRegisterFailure::kRuntimeMissing) {
-    s.push_unsupported_reason = PushRuntimeMissingReason(error.code());
+  if (s.push_registered) {
+    return;
+  }
+  if (s.push_token.value == 0) {
+    std::weak_ptr<MainThreadDispatcher> weak_dispatcher = dispatcher_;
+    s.push_token = push::PushNotificationManager::Default().PushReceived(
+        [this, weak_dispatcher](
+            const auto&, const push::PushNotificationReceivedEventArgs& args) {
+          EncodableValue payload = PayloadToValue(args.Payload());
+          if (auto dispatcher = weak_dispatcher.lock()) {
+            dispatcher->Post([this, payload = std::move(payload)]() mutable {
+              raw_events_.Send(std::move(payload));
+            });
+          }
+        });
+  }
+  RegisterPush();
+  s.push_registered = true;
+  // The runtime's packages are there now (installed while the app ran).
+  s.push_unsupported_reason.clear();
+}
+
+bool FlutterWnsPushPlugin::NotePushRegisterFailure(
+    const std::string& where, HRESULT hr, const std::string& error_text) {
+  Impl& s = *impl_;
+  if (ClassifyPushRegisterFailure(hr) == PushRegisterFailure::kRuntimeMissing) {
+    s.push_unsupported_reason = PushRuntimeMissingReason(hr);
     s.RecordError(where, s.push_unsupported_reason +
                              ": install the Windows App Runtime with its "
-                             "installer (" + ErrorText(error) + ")");
+                             "installer (" + error_text + ")");
     return true;
   }
-  s.RecordError(where, ErrorText(error));
+  // Another error means the runtime's classes are there (for example a
+  // transient failure after the runtime was installed while the app ran):
+  // push is supported again and createChannel retries.
+  s.push_unsupported_reason.clear();
+  s.RecordError(where, error_text);
   return false;
 }
 
@@ -660,6 +759,10 @@ EncodableMap FlutterWnsPushPlugin::Status() const {
       {EncodableValue("toastDisplayName"),
        EncodableValue(s.toast_display_name)},
       {EncodableValue("hasChannel"), EncodableValue(s.channel != nullptr)},
+      {EncodableValue("bringToFrontOnToastClick"),
+       EncodableValue(s.foreground->enabled.load())},
+      {EncodableValue("bringToFrontResult"),
+       EncodableValue(BringToFrontResultName(s.foreground->last_result.load()))},
       {EncodableValue("lastError"), EncodableValue(s.last_error)},
   };
 }
@@ -672,8 +775,31 @@ void FlutterWnsPushPlugin::HandleMethodCall(
   Impl& s = *impl_;
 
   if (method == "isSupported") {
+    if (s.bootstrapped && s.push_supported && !s.push_registered &&
+        !s.push_unsupported_reason.empty()) {
+      // Register() failed for missing runtime packages: try again, in case
+      // the runtime was installed while the app ran. A missing runtime
+      // fails fast with 0x80040154.
+      try {
+        EnsurePushRegistered();
+      } catch (const winrt::hresult_error& e) {
+        NotePushRegisterFailure("isSupported", e.code(), ErrorText(e));
+      }
+    }
     result->Success(EncodableValue(s.bootstrapped && s.push_supported &&
                                     s.push_unsupported_reason.empty()));
+  } else if (method == "setBringToFrontOnToastClick") {
+    const bool* enabled = nullptr;
+    if (args) {
+      auto it = args->find(EncodableValue("enabled"));
+      if (it != args->end()) enabled = std::get_if<bool>(&it->second);
+    }
+    if (!enabled) {
+      result->Error("bad_args", "enabled (bool) is required");
+      return;
+    }
+    s.foreground->enabled.store(*enabled);
+    result->Success();
   } else if (method == "getStatus") {
     result->Success(EncodableValue(Status()));
   } else if (method == "createChannel") {
@@ -742,15 +868,19 @@ void FlutterWnsPushPlugin::CreateChannel(
     std::unique_ptr<flutter::MethodResult<EncodableValue>> result) {
   Impl& s = *impl_;
   if (!s.bootstrapped || !s.push_supported) {
+    // The bootstrapper is not called again in this process: when the
+    // runtime was missing at start-up, the app must be restarted after it is
+    // installed.
     result->Error("unsupported",
-                  "Push notifications are not available: " + s.last_error);
+                  "Push notifications are not available: " + s.last_error +
+                      (s.bootstrapped ? std::string()
+                                      : std::string(" (restart the app after "
+                                                    "installing the Windows "
+                                                    "App Runtime)")));
     return;
   }
-  if (!s.push_unsupported_reason.empty()) {
-    result->Error("unsupported", "Push notifications are not available: " +
-                                     s.push_unsupported_reason);
-    return;
-  }
+  // When Register() failed for missing runtime packages, it is tried again
+  // below: the runtime may have been installed while the app ran.
   GUID guid{};
   if (!ParseGuid(remote_id, &guid)) {
     result->Error("bad_args", "remoteId is not a GUID: " + remote_id);
@@ -781,10 +911,7 @@ void FlutterWnsPushPlugin::CreateChannel(
   try {
     // Normally registered since startup; retry if that Register() failed.
     // "Already registered" means the registration is in effect: go on.
-    if (!s.push_registered) {
-      RegisterPush();
-      s.push_registered = true;
-    }
+    EnsurePushRegistered();
 
     auto operation =
         push::PushNotificationManager::Default().CreateChannelAsync(
@@ -799,6 +926,27 @@ void FlutterWnsPushPlugin::CreateChannel(
     operation.Completed([this, shared_result, weak_dispatcher](
                             const auto& op, wf::AsyncStatus status) {
       std::function<void()> reply;
+      // A failed request, on the platform thread. 0x80040154 means that the
+      // runtime's packages are missing: "unsupported", as for Register().
+      auto fail = [this, shared_result](HRESULT hr, std::string message,
+                                        bool with_details) {
+        return [this, shared_result, hr, message = std::move(message),
+                with_details]() {
+          const bool runtime_missing =
+              NotePushRegisterFailure("createChannel", hr, message);
+          if (runtime_missing) {
+            shared_result->Error("unsupported",
+                                 "Push notifications are not available: " +
+                                     impl_->push_unsupported_reason,
+                                 HResultDetails(hr));
+          } else if (with_details) {
+            shared_result->Error(ChannelFailureCode(hr), message,
+                                 HResultDetails(hr));
+          } else {
+            shared_result->Error(ChannelFailureCode(hr), message);
+          }
+        };
+      };
       if (status == wf::AsyncStatus::Completed) {
         try {
           auto channel_result = op.GetResults();
@@ -813,38 +961,31 @@ void FlutterWnsPushPlugin::CreateChannel(
             };
             reply = [this, shared_result, channel, map]() {
               impl_->channel = channel;
+              // Push works: clear a "runtime missing" state left by an
+              // earlier request.
+              impl_->push_unsupported_reason.clear();
               shared_result->Success(EncodableValue(map));
             };
           } else {
             const HRESULT hr = channel_result.ExtendedError();
-            std::string message =
-                std::string("Channel request ended with status ") +
-                ChannelStatusName(channel_result.Status()) + ", error " +
-                HResultToString(hr);
-            reply = [shared_result, message, hr]() {
-              shared_result->Error(
-                  "channel_failed", message,
-                  EncodableValue(EncodableMap{
-                      {EncodableValue("hresult"),
-                       EncodableValue(HResultToString(hr))},
-                  }));
-            };
+            reply = fail(hr,
+                         std::string("Channel request ended with status ") +
+                             ChannelStatusName(channel_result.Status()) +
+                             ", error " + HResultToString(hr),
+                         true);
           }
         } catch (const winrt::hresult_error& e) {
-          std::string message = ErrorText(e);
-          reply = [shared_result, message]() {
-            shared_result->Error("channel_failed", message);
-          };
+          reply = fail(e.code(), ErrorText(e), false);
         }
       } else {
         std::string message = "CreateChannelAsync did not complete";
+        HRESULT hr = E_FAIL;
         try {
-          message += ": " + HResultToString(op.ErrorCode());
+          hr = op.ErrorCode();
+          message += ": " + HResultToString(hr);
         } catch (...) {
         }
-        reply = [shared_result, message]() {
-          shared_result->Error("channel_failed", message);
-        };
+        reply = fail(hr, message, false);
       }
       if (auto dispatcher = weak_dispatcher.lock()) {
         dispatcher->Post(std::move(reply));
@@ -852,7 +993,8 @@ void FlutterWnsPushPlugin::CreateChannel(
     });
   } catch (const winrt::hresult_error& e) {
     // Register() retried above, or CreateChannelAsync() itself.
-    const bool runtime_missing = NotePushRegisterFailure("createChannel", e);
+    const bool runtime_missing =
+        NotePushRegisterFailure("createChannel", e.code(), ErrorText(e));
     if (result) {
       if (runtime_missing) {
         result->Error("unsupported", "Push notifications are not available: " +

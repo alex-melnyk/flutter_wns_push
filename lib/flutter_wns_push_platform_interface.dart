@@ -89,6 +89,9 @@ abstract class FlutterWnsPushPlatform extends PlatformInterface {
 
   Future<void> clearBadge() => throw UnimplementedError();
 
+  Future<void> setBringToFrontOnToastClick(bool enabled) =>
+      throw UnimplementedError();
+
   Future<WnsToastClickSupport> getToastClickSupport() =>
       throw UnimplementedError();
 

@@ -7,6 +7,7 @@
 // from Microsoft); on a PC without the runtime they check that push reports
 // itself unsupported instead. They use a dummy GUID, so no Entra app
 // registration or secret is involved.
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -35,6 +36,56 @@ Future<String?> _regValue(String key, String? name) async {
     if (match != null) return match.group(1);
   }
   return null;
+}
+
+/// Clicks a toast the way Windows does: calls
+/// `INotificationActivationCallback::Activate` on the app's toast activator
+/// (COM, from another process) with [arguments] and one input value.
+Future<void> _clickToast(String clsid, String aumid, String arguments) async {
+  const source = r'''
+using System;
+using System.Runtime.InteropServices;
+[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+public struct WnsInputData {
+  [MarshalAs(UnmanagedType.LPWStr)] public string Key;
+  [MarshalAs(UnmanagedType.LPWStr)] public string Value;
+}
+[ComImport, Guid("53E31837-6600-4A81-9395-75CFFE746F94"),
+ InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IWnsActivationCallback {
+  void Activate([MarshalAs(UnmanagedType.LPWStr)] string appUserModelId,
+                [MarshalAs(UnmanagedType.LPWStr)] string invokedArgs,
+                [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 3)]
+                WnsInputData[] data,
+                uint count);
+}
+public static class WnsToastClick {
+  public static void Run(string clsid, string aumid, string args) {
+    object o = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid(clsid)));
+    try {
+      var input = new[] { new WnsInputData { Key = "k", Value = "v" } };
+      ((IWnsActivationCallback)o).Activate(aumid, args, input, 1);
+    } finally {
+      Marshal.ReleaseComObject(o);
+    }
+  }
+}
+''';
+  final script =
+      "Add-Type -TypeDefinition @'\n$source\n'@\n"
+      "[WnsToastClick]::Run('$clsid', '$aumid', '$arguments')";
+  // -EncodedCommand: base64 of the UTF-16LE script, so that the multi-line
+  // C# source needs no quoting.
+  final utf16 = <int>[
+    for (final unit in script.codeUnits) ...[unit & 0xFF, unit >> 8],
+  ];
+  final result = await Process.run('powershell.exe', [
+    '-NoProfile',
+    '-NonInteractive',
+    '-EncodedCommand',
+    base64.encode(utf16),
+  ]);
+  expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
 }
 
 /// Number of this app's toasts in the notification center with [tag] (any
@@ -68,6 +119,74 @@ void main() {
       expect(status.appUserModelId, isNotEmpty);
       expect(status.toastActivatorClsid, startsWith('{'));
       expect(status.toastActivatorRegistered, isTrue, reason: status.lastError);
+    });
+
+    testWidgets('bring to front on toast click is on and can be turned off', (
+      tester,
+    ) async {
+      final before = await FlutterWnsPush.getStatus();
+      expect(before.bringToFrontOnToastClick, isTrue);
+      expect(before.bringToFrontResult, 'none');
+      try {
+        await FlutterWnsPush.setBringToFrontOnToastClick(false);
+        expect(
+          (await FlutterWnsPush.getStatus()).bringToFrontOnToastClick,
+          isFalse,
+        );
+      } finally {
+        await FlutterWnsPush.setBringToFrontOnToastClick(true);
+      }
+      expect(
+        (await FlutterWnsPush.getStatus()).bringToFrontOnToastClick,
+        isTrue,
+      );
+    });
+
+    testWidgets('a toast click in the running app reaches Dart and tries to '
+        'bring the window forward', (tester) async {
+      final status = await FlutterWnsPush.getStatus();
+      final click = FlutterWnsPush.onToastActivatedDetails.first.timeout(
+        const Duration(seconds: 10),
+      );
+      await _clickToast(
+        status.toastActivatorClsid,
+        status.appUserModelId,
+        'warm-click',
+      );
+      final activation = await click;
+      expect(activation.arguments, 'warm-click');
+      expect(activation.userInput, {'k': 'v'});
+      // Whether Windows grants the foreground depends on who is in front
+      // (here a PowerShell process, not the shell): either is fine, as long
+      // as the window part ran.
+      expect(
+        (await FlutterWnsPush.getStatus()).bringToFrontResult,
+        isIn(['brought', 'refused']),
+      );
+    });
+
+    testWidgets('with the option off a toast click leaves the window', (
+      tester,
+    ) async {
+      final status = await FlutterWnsPush.getStatus();
+      await FlutterWnsPush.setBringToFrontOnToastClick(false);
+      try {
+        final click = FlutterWnsPush.onToastActivatedDetails.first.timeout(
+          const Duration(seconds: 10),
+        );
+        await _clickToast(
+          status.toastActivatorClsid,
+          status.appUserModelId,
+          'opted-out',
+        );
+        expect((await click).arguments, 'opted-out');
+        expect(
+          (await FlutterWnsPush.getStatus()).bringToFrontResult,
+          'disabled',
+        );
+      } finally {
+        await FlutterWnsPush.setBringToFrontOnToastClick(true);
+      }
     });
 
     testWidgets('the toast identity is registered per user', (tester) async {

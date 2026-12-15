@@ -43,11 +43,12 @@ Object ID on the registration's Overview page gives 403.
 | Member | What it does |
 |---|---|
 | `isSupported()` | `true` when the runtime was found and push works in this process. Returns `false` (no exception) on other platforms. Toasts do not depend on it. |
-| `getStatus()` | Diagnostics: bootstrap HRESULT, push registration, `toastBackend` (`classic` or `none`), `appUserModelId`, `currentAppUserModelId` and `appUserModelIdChanged` (see [below](#when-the-appusermodelid-changes)), `toastActivatorClsid`, `toastActivatorRegistered`, last error. Log it when something fails. |
-| `createChannel(remoteId)` | Returns `WnsChannel` with `uri` and `expiresAt`. Fails with `PlatformException` code `channel_failed`; the HRESULT is in `details['hresult']`. |
+| `getStatus()` | Diagnostics: bootstrap HRESULT, push registration, `toastBackend` (`classic` or `none`), `appUserModelId`, `currentAppUserModelId` and `appUserModelIdChanged` (see [below](#when-the-appusermodelid-changes)), `toastActivatorClsid`, `toastActivatorRegistered`, `bringToFrontOnToastClick` and `bringToFrontResult`, last error. Log it when something fails. |
+| `createChannel(remoteId)` | Returns `WnsChannel` with `uri` and `expiresAt`. Fails with `PlatformException` code `channel_failed` (the HRESULT is in `details['hresult']`), or `unsupported` when push is not available in this process. |
 | `onRawMessage` | Stream of raw payloads (decoded as UTF-8; invalid bytes become U+FFFD) while the app runs. |
 | `onToastActivated` | Stream of toast click `arguments` strings. |
 | `onToastActivatedDetails` | The same with `userInput` (values of input fields). |
+| `setBringToFrontOnToastClick(enabled)` | Whether a toast click brings the running app's window to the front. On by default. See [below](#bringing-the-window-to-the-front). |
 | `showToast(...)` | Shows a local toast from `title`, `body` and `arguments`, or from full toast `xml`. Optional `tag` and `group` name it, so it can be replaced or removed later. See [below](#replacing-and-removing-toasts). |
 | `removeToast(tag:, group:)` | Removes this app's toasts with `tag` (in `group`, when given) from the notification center. |
 | `removeToastGroup(group)` | Removes this app's toasts in `group`. |
@@ -181,6 +182,38 @@ thread and is passed to the Flutter platform thread:
   arguments; ignore it there.
 
 This holds for local toasts and for toasts sent by a `wns/toast` push.
+
+### Bringing the window to the front
+
+Windows lets the clicked app take the foreground only while the activator's `Activate()` call
+runs (the shell allows it just before the call). A `show()` or `focus()` from Dart after
+`onToastActivated` comes too late: Windows then only flashes the taskbar button. So, for a
+click in the running app, the plugin brings the window forward itself, on the COM thread and
+before the click is passed to Dart:
+
+1. it takes the top-level window of the Flutter view (`GetAncestor(view, GA_ROOT)`);
+2. restores it when minimized, or shows it when hidden;
+3. calls `SetForegroundWindow`.
+
+A click that starts the closed app is not touched: the runner shows the window, as before.
+
+This is on by default. Turn it off when the app decides itself what a click shows, for example
+when it opens a separate window or only updates state:
+
+```dart
+await FlutterWnsPush.setBringToFrontOnToastClick(false);
+```
+
+The value applies to this process and is not stored; set it on every start, before the first
+click. `getStatus()` reports it as `bringToFrontOnToastClick`, and the outcome of the latest
+click as `bringToFrontResult`: `none` (no click yet), `brought`, `refused` (Windows refused
+`SetForegroundWindow`; `lastError` says so once), `disabled`, `coldStart` or `noWindow`
+(headless engine).
+
+Toasts written as XML can have buttons with `activationType="background"`. On a desktop app
+they also call the activator, and the plugin cannot tell them apart from a normal click, so
+they bring the window forward too; turn the option off if the app uses them. `WnsToast` has no
+background buttons, and the dismiss and snooze buttons do not call the activator at all.
 
 ## Toast name and icon (unpackaged apps)
 

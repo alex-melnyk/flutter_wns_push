@@ -264,6 +264,24 @@ void main() {
       expect(s.toastActivatorRegistered, isFalse);
     });
 
+    test('bring-to-front fields', () {
+      final empty = WnsStatus.fromMap(const {});
+      expect(empty.bringToFrontOnToastClick, isTrue);
+      expect(empty.bringToFrontResult, 'none');
+      final off = WnsStatus.fromMap({
+        'bringToFrontOnToastClick': false,
+        'bringToFrontResult': 'refused',
+      });
+      expect(off.bringToFrontOnToastClick, isFalse);
+      expect(off.bringToFrontResult, 'refused');
+      final wrong = WnsStatus.fromMap({
+        'bringToFrontOnToastClick': 'no',
+        'bringToFrontResult': 1,
+      });
+      expect(wrong.bringToFrontOnToastClick, isTrue);
+      expect(wrong.bringToFrontResult, 'none');
+    });
+
     test('null lastError becomes an empty string', () {
       expect(WnsStatus.fromMap({'lastError': null}).lastError, '');
     });

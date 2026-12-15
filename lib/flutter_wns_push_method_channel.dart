@@ -182,6 +182,10 @@ class MethodChannelFlutterWnsPush extends FlutterWnsPushPlatform {
   Future<void> clearBadge() => methodChannel.invokeMethod<void>('clearBadge');
 
   @override
+  Future<void> setBringToFrontOnToastClick(bool enabled) => methodChannel
+      .invokeMethod<void>('setBringToFrontOnToastClick', {'enabled': enabled});
+
+  @override
   Future<WnsToastClickSupport> getToastClickSupport() async {
     final map = await methodChannel.invokeMapMethod<String, Object?>(
       'getToastClickSupport',

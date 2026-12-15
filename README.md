@@ -84,6 +84,8 @@ Details: [Packaging and manifests](doc/packaging.md).
 - `createChannel(remoteId)`: returns the channel URI and its expiry.
 - `onRawMessage`: raw (`wns/raw`) payloads while the app runs.
 - `onToastActivated` / `onToastActivatedDetails`: toast clicks (arguments, input fields).
+- `setBringToFrontOnToastClick(enabled)`: a toast click brings the running app's window to
+  the front (on by default); turn it off when the app decides itself what a click shows.
 - `showToast(...)`: local toast (title/body or full toast XML), with an optional `tag` and
   `group` to replace or remove it later.
 - `removeToast(tag:, group:)`, `removeToastGroup(group)`, `removeAllToasts()`: remove this
