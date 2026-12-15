@@ -647,8 +647,8 @@ TEST(MakeToastActivatorCommand, IsDetectedAsAToastClick) {
   EXPECT_TRUE(IsToastActivationCommandLine(command));
 }
 
-TEST(ExePathToAppIdKeyName, ReplacesBackslashesWithDots) {
-  const std::wstring expected = L"C:.Program Files.My App.my_app.exe";
+TEST(ExePathToAppIdKeyName, LowerCaseWithDotsLikeTheWindowsAppSdk) {
+  const std::wstring expected = L"c:.program files.my app.my_app.exe";
   EXPECT_EQ(ExePathToAppIdKeyName(kExePath), expected);
 }
 

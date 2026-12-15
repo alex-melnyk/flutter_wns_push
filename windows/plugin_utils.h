@@ -144,8 +144,8 @@ bool CanReadActivatedEventArgs(std::wstring_view command_line);
 std::wstring MakeToastActivatorCommand(std::wstring_view exe_path);
 
 // The key name that the Windows App SDK uses for an unpackaged exe under
-// HKCU\Software\Classes\AppUserModelId: the full exe path with every
-// backslash replaced by a dot ("C:.Apps.my_app.exe"). Its "NotificationGUID"
+// HKCU\Software\Classes\AppUserModelId: the full exe path in lower case with
+// every backslash replaced by a dot ("c:.apps.my_app.exe"). Its "NotificationGUID"
 // value holds the AppUserModelID that the SDK gives the exe when the process
 // has no explicit one.
 std::wstring ExePathToAppIdKeyName(std::wstring_view exe_path);

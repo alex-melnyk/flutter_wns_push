@@ -5,7 +5,9 @@ A general-purpose, standalone Flutter plugin for Windows push notifications (WNS
 from any installer). Open source, MIT license.
 
 It uses the Windows App SDK `Microsoft.Windows.PushNotifications.PushNotificationManager` for the
-push channel and `Microsoft.Windows.AppNotifications.AppNotificationManager` for toasts.
+push channel, and the toast API of Windows itself (`Windows.UI.Notifications`) for local toasts.
+**Toasts work on any Windows 10/11 PC, even without the Windows App Runtime**; only WNS push
+needs the runtime.
 
 **Why this package:** it is lightweight, has no dependency on other notification packages, and
 works for both MSIX and unpackaged apps with the same Dart API.
@@ -16,8 +18,9 @@ works for both MSIX and unpackaged apps with the same Dart API.
   [setup, section 2](doc/setup.md).
 - The **remote ID** for `createChannel`: the Application (client) ID of that registration,
   [setup, section 3](doc/setup.md).
-- **Windows App Runtime 1.8** on your users' PCs, or the MSIX framework dependency:
-  [setup, section 1](doc/setup.md) and [packaging](doc/packaging.md).
+- For **push** only: **Windows App Runtime 1.8** on your users' PCs, or the MSIX framework
+  dependency: [setup, section 1](doc/setup.md) and [packaging](doc/packaging.md). Local toasts
+  need no runtime.
 - Your own **server or backend** that sends the pushes: [server side](doc/server.md).
 - For packaged apps, the **manifest entries**: [packaging](doc/packaging.md).
 
@@ -25,7 +28,7 @@ works for both MSIX and unpackaged apps with the same Dart API.
 |---|---|
 | Platform | Windows 10 1809+ / Windows 11, x64 and ARM64 |
 | Windows App SDK | 1.8 (NuGet `Microsoft.WindowsAppSDK.Foundation` 1.8) |
-| Runtime needed on the user's PC | Windows App Runtime 1.8 (unpackaged: install it; packaged: the manifest dependency) |
+| Runtime needed on the user's PC | Push: Windows App Runtime 1.8 (unpackaged: install it; packaged: the manifest dependency). Toasts: none |
 
 ## Packaged and unpackaged apps
 
@@ -35,15 +38,16 @@ same in both modes.
 
 | | Unpackaged (plain exe) | Packaged (MSIX) | Sparse package (exe + identity) |
 |---|---|---|---|
-| Windows App Runtime | Installed separately; the plugin calls the bootstrapper | Manifest framework dependency; no bootstrapper | Manifest framework dependency |
+| Windows App Runtime (push only) | Installed separately; the plugin calls the bootstrapper | Manifest framework dependency; no bootstrapper | Manifest framework dependency |
+| Toasts without the runtime | Yes | Yes (the manifest still declares the runtime for push) | Yes |
 | Package identity | No | Yes | Yes (external location) |
 | Raw push while the app runs | Yes | Yes | Yes |
 | Raw push starts a closed app | No | Yes (COM activator in the manifest) | Yes (COM activator in the manifest) |
-| Toast click starts a closed app | Yes, handled by the runtime | Yes (activator in the manifest) | Yes (activator in the manifest) |
-| Toast name and icon | From the exe (or its Start menu shortcut); `setToastIdentity` can set them | From the manifest | From the manifest |
+| Toast click starts a closed app | Yes, through the plugin's toast activator (per-user registry) | Yes (activator in the manifest) | Yes (activator in the manifest) |
+| Toast name and icon | From the exe; `setToastIdentity` can set them | From the manifest | From the manifest |
 | Remote ID | Application (client) ID of the Entra app | Application (client) ID of the Entra app | Application (client) ID of the Entra app |
 | Installer | Any (MSI, Inno Setup, zip) | MSIX, App Installer, Store | MSI plus a registration step |
-| Extra setup | Ship the bootstrapper DLL and the runtime installer | Manifest entries | Manifest entries and the package registration |
+| Extra setup | For push: ship the bootstrapper DLL and the runtime installer | Manifest entries | Manifest entries and the package registration |
 
 Details: [Packaging and manifests](doc/packaging.md).
 
@@ -54,6 +58,8 @@ Details: [Packaging and manifests](doc/packaging.md).
   shown as a banner, a toast click while the app runs (`onToastActivated`), a toast click that
   **starts the closed app** (`getInitialActivation`), and the toast name set by
   `setToastIdentity`.
+- 0.4.0 moved toasts from the Windows App SDK to the classic `Windows.UI.Notifications` API
+  with the plugin's own toast activator. See the [changelog](CHANGELOG.md) for what this changes.
 - Not verified live: the packaged (MSIX) mode. It follows Microsoft's documentation and is
   packed in CI.
 - The remote ID for `createChannel` is the Application (client) ID. The Object ID on the app
@@ -73,7 +79,8 @@ Details: [Packaging and manifests](doc/packaging.md).
 
 ## Features
 
-- `isSupported()`: the runtime was found and push is supported in this process.
+- `isSupported()`: the runtime was found and push is supported in this process (toasts do not
+  need it).
 - `createChannel(remoteId)`: returns the channel URI and its expiry.
 - `onRawMessage`: raw (`wns/raw`) payloads while the app runs.
 - `onToastActivated` / `onToastActivatedDetails`: toast clicks (arguments, input fields).
@@ -91,13 +98,13 @@ Details: [Packaging and manifests](doc/packaging.md).
 
 ## Quick start
 
-1. Install the Windows App Runtime 1.8 and create the Entra app registration
-   ([setup](doc/setup.md)).
+1. For push: install the Windows App Runtime 1.8 and create the Entra app registration
+   ([setup](doc/setup.md)). Toasts alone need neither.
 2. Add the dependency:
 
    ```yaml
    dependencies:
-     flutter_wns_push: ^0.3.1
+     flutter_wns_push: ^0.4.0
    ```
 
 3. Use it:
@@ -152,7 +159,7 @@ flutter test
 flutter analyze
 
 # Native C++ unit tests (argument validation, toast XML, payload and activation
-# mapping, main-thread dispatcher). Building the example also builds the test runner.
+# mapping, toast identity and registry planning, main-thread dispatcher). Building the example also builds the test runner.
 cd example
 flutter build windows --debug
 .\build\windows\x64\plugins\flutter_wns_push\Debug\flutter_wns_push_test.exe
@@ -161,8 +168,8 @@ flutter build windows --debug
 flutter test integration_test -d windows
 ```
 
-The integration test (`example/integration_test`) calls the real Windows App SDK: it
-needs Windows App Runtime 1.8 and internet access (WNS issues a channel URI for a dummy
+The integration test (`example/integration_test`) calls the real Windows APIs. Its toast
+tests run on any PC. Its push tests need Windows App Runtime 1.8 and internet access (WNS issues a channel URI for a dummy
 GUID, so no Entra app registration or secret is needed). It shows one local toast. It is
 not part of the CI workflow (`.github/workflows/ci.yml`) because the hosted runner may lack
 the Windows App Runtime 1.8; the CI runs analyze, the Dart tests, `dart pub publish

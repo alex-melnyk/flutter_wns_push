@@ -9,13 +9,29 @@ Entra app registration and the remote ID.
 |---|---|
 | Windows | Windows 10 1809 or later, or Windows 11. x64 and ARM64 |
 | Windows App SDK | 1.8 (the plugin builds against NuGet `Microsoft.WindowsAppSDK.Foundation` 1.8) |
-| Runtime on the user's PC | Windows App Runtime 1.8 |
+| Runtime on the user's PC | Windows App Runtime 1.8 for push. Toasts need none |
 | Build machine | Visual Studio 2022 with "Desktop development with C++" and a Windows 10/11 SDK (10.0.19041 or later) |
 | Internet on the first build | CMake downloads `Microsoft.WindowsAppSDK.Foundation` (about 6 MB) from nuget.org into the build folder |
 
 For an offline build, extract the `.nupkg` (it is a zip) and pass
 `-DWNS_WINAPPSDK_FOUNDATION_DIR=<folder>` to CMake, or set the variable in the app's
 `windows/CMakeLists.txt` before the plugins are added.
+
+### What needs the Windows App Runtime
+
+| Feature | Needs the runtime |
+|---|---|
+| `showToast`, `removeToast`, `removeToastGroup`, `removeAllToasts`, `setToastIdentity`, toast clicks (`onToastActivated`, `getInitialActivation`) | No. They use the toast API of Windows. |
+| `createChannel`, `onRawMessage`, toasts sent by a `wns/toast` push | Yes: Windows App Runtime 1.8, including its Singleton package (the redistributable installer installs it). |
+
+An app that only shows local toasts can skip the runtime. An app that uses push should still
+install it; without it `isSupported()` is `false` and `createChannel` fails with `unsupported`,
+while toasts keep working.
+
+A **self-contained** Windows App SDK (`WindowsAppSDKSelfContained`) is not an option for push in
+an unpackaged app: `PushNotificationManager.IsSupported()` returns `false` there. See the
+[self-contained deployment guide](https://learn.microsoft.com/windows/apps/package-and-deploy/self-contained-deploy/deploy-self-contained-apps).
+The plugin uses the framework-dependent runtime through the bootstrapper.
 
 ### Install the Windows App Runtime 1.8 (development)
 
@@ -36,8 +52,8 @@ The bootstrapper accepts any installed 1.8.x runtime. The runtime is shared betw
   in your MSI or setup bundle. It is safe to run when the runtime is already installed.
 - The build copies `Microsoft.WindowsAppRuntime.Bootstrap.dll` next to the app's exe. Ship that
   DLL in the same folder as the exe. Without it the app cannot find the runtime.
-- If the runtime is missing, the app still starts. `isSupported()` returns `false` and
-  `getStatus().bootstrapResult` holds the HRESULT (see
+- If the runtime is missing, the app still starts and toasts work. `isSupported()` returns
+  `false` and `getStatus().bootstrapResult` holds the HRESULT (see
   [troubleshooting](troubleshooting.md)).
 
 ### Unpackaged and packaged apps
@@ -46,15 +62,18 @@ The plugin works in both and detects the mode at startup. Details and manifests:
 [packaging](packaging.md).
 
 - **Unpackaged** (a plain `.exe` from any installer, no MSIX): the plugin loads the runtime
-  through the bootstrapper API. Install the runtime and ship the bootstrapper DLL as above.
-  A raw push reaches the app only while it runs.
+  through the bootstrapper API for push. For toasts it registers the app per user in
+  `HKCU\Software\Classes` ([client](client.md#toast-identity-registry-and-clicks)). Install
+  the runtime and ship the bootstrapper DLL as above. A raw push reaches the app only while it
+  runs.
 - **Packaged (MSIX) or sparse package** (package identity): the plugin does not call the
   bootstrapper. The manifest declares the Windows App Runtime 1.8 dependency and the push and
   toast activators, which also lets a push or a toast click start a closed app.
 
 Other requirements:
 
-- Do not run the app elevated: toast registration fails for elevated processes.
+- Do not run the app elevated: Windows App SDK push does not support elevated processes, and
+  COM may not deliver toast clicks across integrity levels (not tested).
 - The runner must call `CoInitializeEx(COINIT_APARTMENTTHREADED)` (the Flutter template does).
 - If your app already calls `MddBootstrapInitialize2` for 1.8 itself, that is fine.
 

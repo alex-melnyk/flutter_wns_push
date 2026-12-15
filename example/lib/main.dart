@@ -184,7 +184,8 @@ class _HomePageState extends State<HomePage> {
             Text(
               'Supported: ${_supported ?? '...'}   '
               'Windows App SDK: ${_status?.windowsAppSdk ?? '...'}   '
-              'Bootstrap: ${_status?.bootstrapResult ?? '...'}',
+              'Bootstrap: ${_status?.bootstrapResult ?? '...'}   '
+              'Toasts: ${_status?.toastBackend ?? '...'}',
             ),
             const SizedBox(height: 12),
             TextField(

@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cwchar>
+#include <cwctype>
 #include <filesystem>
 #include <sstream>
 #include <system_error>
@@ -356,10 +357,10 @@ std::wstring MakeToastActivatorCommand(std::wstring_view exe_path) {
 
 std::wstring ExePathToAppIdKeyName(std::wstring_view exe_path) {
   std::wstring key(exe_path);
+  // As the Windows App SDK (1.8) builds it: the path in lower case
+  // (towlower), backslashes as dots. Registry key names ignore case anyway.
   for (wchar_t& c : key) {
-    if (c == L'\\') {
-      c = L'.';
-    }
+    c = c == L'\\' ? L'.' : static_cast<wchar_t>(std::towlower(c));
   }
   return key;
 }
